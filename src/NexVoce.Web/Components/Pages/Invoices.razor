@@ -27,10 +27,18 @@
 
 <MudPaper Class="nexvoce-card pa-4 mb-4">
     <MudGrid>
-        <MudItem xs="12" sm="6">
+        <MudItem xs="12" sm="5">
             <MudTextField @bind-Value="_search" Placeholder="Cerca per numero, cliente o ordine..." Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined" Margin="Margin.Dense" />
         </MudItem>
-        <MudItem xs="12" sm="4">
+        <MudItem xs="6" sm="2">
+            <MudSelect T="int?" @bind-Value="_yearFilter" Label="@Loc["FlatRate.Year"]" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true">
+                @foreach (var yr in _availableYears)
+                {
+                    <MudSelectItem T="int?" Value="@yr">@yr</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="6" sm="3">
             <MudSelect T="string" @bind-Value="_statusFilter" Label="@Loc["Common.Status"]" Variant="Variant.Outlined" Margin="Margin.Dense">
                 <MudSelectItem Value="@("all")">Tutti gli stati</MudSelectItem>
                 <MudSelectItem Value="@("Draft")">@Loc["Status.Draft"]</MudSelectItem>
@@ -120,10 +128,19 @@ else
     private bool _loading = true;
     private string _search = string.Empty;
     private string _statusFilter = "all";
+    private int? _yearFilter = DateTime.UtcNow.Year;
+    private List<int> _availableYears = [DateTime.UtcNow.Year];
     private List<Invoice> _invoices = [];
 
     private IEnumerable<Invoice> FilteredInvoices => _invoices.Where(i =>
     {
+        if (_yearFilter.HasValue)
+        {
+            var localYear = NexVoce.Domain.Services.FlatRateExpenseCalculator
+                .ConvertUtcToClientLocal(i.IssueDateUtc, i.Client?.TimeZoneId).Year;
+            if (localYear != _yearFilter.Value)
+                return false;
+        }
         if (_statusFilter != "all" && i.Status.ToString() != _statusFilter)
             return false;
         if (!string.IsNullOrWhiteSpace(_search))
@@ -142,8 +159,11 @@ else
 
         var uri = Navigation.ToAbsoluteUri(Navigation.Uri);
         var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
-        if (query.TryGetValue("q", out var q))
+        if (query.TryGetValue("q", out var q) && !string.IsNullOrWhiteSpace(q.ToString()))
+        {
             _search = q.ToString();
+            _yearFilter = null; // Global search spans all years
+        }
 
         await LoadAsync();
     }
@@ -159,6 +179,14 @@ else
                 .OrderByDescending(i => i.IssueDateUtc)
                 .ThenByDescending(i => i.Id)
                 .ToListAsync();
+
+            _availableYears = _invoices
+                .Select(i => NexVoce.Domain.Services.FlatRateExpenseCalculator
+                    .ConvertUtcToClientLocal(i.IssueDateUtc, i.Client?.TimeZoneId).Year)
+                .Append(DateTime.UtcNow.Year)
+                .Distinct()
+                .OrderByDescending(y => y)
+                .ToList();
         }
         finally
         {
