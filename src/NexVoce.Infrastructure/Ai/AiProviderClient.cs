@@ -17,6 +17,11 @@ public interface IAiProviderClient
         byte[] imageBytes,
         string mimeType,
         CancellationToken ct = default);
+    Task<string> CompleteJsonAsync(
+        AiProviderConfig config,
+        string systemPrompt,
+        string userPrompt,
+        CancellationToken ct = default);
 }
 
 public class AiProviderClient(
@@ -133,6 +138,115 @@ public class AiProviderClient(
         }
 
         return ParseExtractionResponse(rawText);
+    }
+
+    public async Task<string> CompleteJsonAsync(
+        AiProviderConfig config,
+        string systemPrompt,
+        string userPrompt,
+        CancellationToken ct = default)
+    {
+        if (config.ProviderType == AiProviderType.GoogleAi)
+        {
+            return await CallGoogleGeminiTextJsonAsync(config, systemPrompt, userPrompt, ct);
+        }
+
+        return await CallStrataOpenAiTextJsonAsync(config, systemPrompt, userPrompt, ct);
+    }
+
+    private async Task<string> CallGoogleGeminiTextJsonAsync(
+        AiProviderConfig config,
+        string systemPrompt,
+        string userPrompt,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(config.GoogleApiKey))
+            throw new InvalidOperationException("Google AI API Key non configurata.");
+
+        var model = string.IsNullOrWhiteSpace(config.GoogleModel) ? "gemini-2.5-flash" : config.GoogleModel;
+        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(config.GoogleApiKey)}";
+
+        var payload = new
+        {
+            systemInstruction = new
+            {
+                parts = new[] { new { text = systemPrompt } }
+            },
+            contents = new[]
+            {
+                new
+                {
+                    parts = new[] { new { text = userPrompt } }
+                }
+            },
+            generationConfig = new
+            {
+                temperature = 0.1,
+                responseMimeType = "application/json"
+            }
+        };
+
+        var client = httpClientFactory.CreateClient("AiClient");
+        using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        using var resp = await client.PostAsync(url, content, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+
+        if (!resp.IsSuccessStatusCode)
+            throw new HttpRequestException($"Google AI HTTP {(int)resp.StatusCode}: {Truncate(body, 400)}");
+
+        var doc = JsonNode.Parse(body);
+        var text = doc?["candidates"]?[0]?["content"]?["parts"]?[0]?["text"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(text))
+            throw new InvalidOperationException("Risposta vuota da Google AI.");
+
+        return text;
+    }
+
+    private async Task<string> CallStrataOpenAiTextJsonAsync(
+        AiProviderConfig config,
+        string systemPrompt,
+        string userPrompt,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(config.StrataEndpoint))
+            throw new InvalidOperationException("Endpoint Strata non configurato.");
+
+        var baseUrl = config.StrataEndpoint.TrimEnd('/');
+        var url = baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
+            ? baseUrl
+            : $"{baseUrl}/chat/completions";
+
+        var payload = new
+        {
+            model = config.StrataModel,
+            temperature = 0.1,
+            messages = new object[]
+            {
+                new { role = "system", content = systemPrompt },
+                new { role = "user", content = userPrompt }
+            }
+        };
+
+        var client = httpClientFactory.CreateClient("AiClient");
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+        };
+        if (!string.IsNullOrWhiteSpace(config.StrataApiKey))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.StrataApiKey);
+
+        using var resp = await client.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+
+        if (!resp.IsSuccessStatusCode)
+            throw new HttpRequestException($"Strata HTTP {(int)resp.StatusCode}: {Truncate(body, 400)}");
+
+        var doc = JsonNode.Parse(body);
+        var text = doc?["choices"]?[0]?["message"]?["content"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(text))
+            throw new InvalidOperationException("Risposta vuota da Strata.");
+
+        return text;
     }
 
     private async Task<string> CallGoogleGeminiAsync(
@@ -277,9 +391,17 @@ public class AiProviderClient(
         };
     }
 
-    private static string ExtractJsonBlock(string text)
+    public static string ExtractJsonBlock(string text)
     {
         var trimmed = text.Trim();
+
+        // Strip reasoning <think>...</think> tags if emitted by local LLMs
+        var thinkEnd = trimmed.LastIndexOf("</think>", StringComparison.OrdinalIgnoreCase);
+        if (thinkEnd >= 0)
+        {
+            trimmed = trimmed[(thinkEnd + "</think>".Length)..].Trim();
+        }
+
         if (trimmed.StartsWith("```"))
         {
             var firstBrace = trimmed.IndexOf('{');

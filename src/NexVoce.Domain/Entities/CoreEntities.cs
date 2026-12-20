@@ -23,6 +23,7 @@ public class CompanyProfile
     public string CompanyName { get; set; } = string.Empty;
     public string VatNumber { get; set; } = string.Empty;
     public string TaxCode { get; set; } = string.Empty;
+    public string? BusinessRegistryNumber { get; set; }
     public string RegimeFiscale { get; set; } = "RF01";
     public string AddressLine1 { get; set; } = string.Empty;
     public string? AddressLine2 { get; set; }

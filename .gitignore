@@ -67,7 +67,14 @@ src/NexVoce.Web/wwwroot/uploads/
 .env.*
 appsettings.Development.json
 appsettings.Local.json
+appsettings.local.json
 dbconfig.json
+
+# Exported documents & SQL dumps
+*.xlsx
+*.ods
+*.pdf
+*.sql
 
 # OS artifacts
 .DS_Store

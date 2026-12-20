@@ -17,6 +17,7 @@ public static class DatabaseSeeder
         else
         {
             await db.Database.EnsureCreatedAsync(ct);
+            await EnsureMySqlFlatRateSchemaAsync(db, ct);
         }
 
         if (!await db.Currencies.AnyAsync(ct))
@@ -109,6 +110,97 @@ public static class DatabaseSeeder
         if (changed)
         {
             await db.SaveChangesAsync(ct);
+        }
+    }
+
+    private static async Task EnsureMySqlFlatRateSchemaAsync(NexVoceDbContext db, CancellationToken ct)
+    {
+        // Idempotent upgrade for existing MySQL databases where EnsureCreatedAsync is a no-op
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open)
+            await conn.OpenAsync(ct);
+
+        // 1. Add BusinessRegistryNumber column to CompanyProfiles if missing
+        await using (var checkCmd = conn.CreateCommand())
+        {
+            checkCmd.CommandText = """
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'CompanyProfiles'
+                  AND COLUMN_NAME = 'BusinessRegistryNumber';
+                """;
+            var exists = Convert.ToInt64(await checkCmd.ExecuteScalarAsync(ct) ?? 0L) > 0;
+            if (!exists)
+            {
+                await using var alterCmd = conn.CreateCommand();
+                alterCmd.CommandText = "ALTER TABLE `CompanyProfiles` ADD COLUMN `BusinessRegistryNumber` varchar(128) NULL;";
+                await alterCmd.ExecuteNonQueryAsync(ct);
+            }
+        }
+
+        // 2. Create FlatRateExpenseSummaries & FlatRateExpenseLines if missing
+        await using (var createSummaries = conn.CreateCommand())
+        {
+            createSummaries.CommandText = """
+                CREATE TABLE IF NOT EXISTS `FlatRateExpenseSummaries` (
+                    `Id` int NOT NULL AUTO_INCREMENT,
+                    `Year` int NOT NULL,
+                    `ClientId` int NOT NULL,
+                    `VersionLabel` varchar(128) NULL,
+                    `Notes` longtext NULL,
+                    `DepartureLocation` varchar(128) NOT NULL,
+                    `IncludeDraftInvoices` tinyint(1) NOT NULL,
+                    `RateMode` int NOT NULL,
+                    `DailyRate` decimal(18,2) NOT NULL,
+                    `BorderingRegionDailyRate` decimal(18,2) NOT NULL,
+                    `CurrencyCode` varchar(8) NOT NULL,
+                    `UsedAiEnrichment` tinyint(1) NOT NULL,
+                    `AiProviderInfo` varchar(160) NULL,
+                    `AiWarning` longtext NULL,
+                    `TotalTrips` int NOT NULL,
+                    `TotalDays` int NOT NULL,
+                    `TotalDeduction` decimal(18,2) NOT NULL,
+                    `CreatedByUserId` int NULL,
+                    `CreatedAtUtc` datetime(6) NOT NULL,
+                    `UpdatedAtUtc` datetime(6) NOT NULL,
+                    PRIMARY KEY (`Id`),
+                    KEY `IX_FlatRateExpenseSummaries_Year_ClientId` (`Year`, `ClientId`),
+                    KEY `IX_FlatRateExpenseSummaries_ClientId` (`ClientId`),
+                    CONSTRAINT `FK_FlatRateExpenseSummaries_Clients_ClientId` FOREIGN KEY (`ClientId`) REFERENCES `Clients` (`Id`) ON DELETE RESTRICT
+                );
+                """;
+            await createSummaries.ExecuteNonQueryAsync(ct);
+        }
+
+        await using (var createLines = conn.CreateCommand())
+        {
+            createLines.CommandText = """
+                CREATE TABLE IF NOT EXISTS `FlatRateExpenseLines` (
+                    `Id` int NOT NULL AUTO_INCREMENT,
+                    `SummaryId` int NOT NULL,
+                    `SourceInvoiceId` int NULL,
+                    `SourceInvoiceLineId` int NULL,
+                    `SourceInvoiceNumber` varchar(64) NULL,
+                    `Month` int NOT NULL,
+                    `SortOrder` int NOT NULL,
+                    `TripDateUtc` datetime(6) NOT NULL,
+                    `Destination` varchar(200) NOT NULL,
+                    `Province` varchar(8) NOT NULL,
+                    `ArrivalNote` varchar(64) NULL,
+                    `Days` int NOT NULL,
+                    `ZoneTier` int NOT NULL,
+                    `DailyRateApplied` decimal(18,2) NOT NULL,
+                    `DeductionAmount` decimal(18,2) NOT NULL,
+                    `DeliveryNoteNumber` varchar(32) NOT NULL,
+                    `RawRoute` longtext NULL,
+                    `IsAiEstimated` tinyint(1) NOT NULL,
+                    `AiNotes` longtext NULL,
+                    PRIMARY KEY (`Id`),
+                    KEY `IX_FlatRateExpenseLines_SummaryId_Month_SortOrder` (`SummaryId`, `Month`, `SortOrder`),
+                    CONSTRAINT `FK_FlatRateExpenseLines_FlatRateExpenseSummaries_SummaryId` FOREIGN KEY (`SummaryId`) REFERENCES `FlatRateExpenseSummaries` (`Id`) ON DELETE CASCADE
+                );
+                """;
+            await createLines.ExecuteNonQueryAsync(ct);
         }
     }
 }

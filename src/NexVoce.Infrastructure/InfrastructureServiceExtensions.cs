@@ -41,9 +41,12 @@ public static class InfrastructureServiceExtensions
         services.AddSingleton<IMediaIngestionService, MediaIngestionService>();
         services.AddSingleton<AiJobNotifier>();
         services.AddScoped<IAiPipelineService, AiPipelineService>();
+        services.AddScoped<IFlatRateExpenseService, FlatRateExpenseService>();
         services.AddHostedService<AiProcessingBackgroundService>();
         services.AddSingleton<IInvoicePdfGenerator, InvoicePdfGenerator>();
         services.AddSingleton<IFatturaPaXmlGenerator, FatturaPaXmlGenerator>();
+        services.AddSingleton<IFlatRateExpenseExcelGenerator, FlatRateExpenseExcelGenerator>();
+        services.AddSingleton<IFlatRateExpensePdfGenerator, FlatRateExpensePdfGenerator>();
 
         return services;
     }

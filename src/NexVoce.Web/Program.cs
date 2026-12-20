@@ -219,6 +219,46 @@ app.MapGet("/api/invoices/{id:int}/xml", async (
     return Results.File(bytes, "application/xml; charset=utf-8", fileName);
 }).RequireAuthorization();
 
+app.MapGet("/api/flat-rate-expenses/{id:int}/xlsx", async (
+    int id,
+    IFlatRateExpenseService expenseService,
+    IDbContextFactory<NexVoceDbContext> dbFactory,
+    IFlatRateExpenseExcelGenerator excelGen) =>
+{
+    var summary = await expenseService.GetByIdAsync(id);
+    if (summary is null) return Results.NotFound();
+
+    await using var db = await dbFactory.CreateDbContextAsync();
+    var company = await db.CompanyProfiles.AsNoTracking().FirstOrDefaultAsync()
+        ?? new NexVoce.Domain.Entities.CompanyProfile { CompanyName = "NexVoce" };
+
+    var bytes = excelGen.GenerateXlsx(summary, company);
+    var safeClient = new string((summary.Client?.Name ?? "Cliente").Where(c => char.IsLetterOrDigit(c) || c == '_' || c == '-').ToArray());
+    if (string.IsNullOrWhiteSpace(safeClient)) safeClient = "Cliente";
+    var fileName = $"SpeseForfettarie_{summary.Year}_{safeClient}_{summary.Id}.xlsx";
+    return Results.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+}).RequireAuthorization();
+
+app.MapGet("/api/flat-rate-expenses/{id:int}/pdf", async (
+    int id,
+    IFlatRateExpenseService expenseService,
+    IDbContextFactory<NexVoceDbContext> dbFactory,
+    IFlatRateExpensePdfGenerator pdfGen) =>
+{
+    var summary = await expenseService.GetByIdAsync(id);
+    if (summary is null) return Results.NotFound();
+
+    await using var db = await dbFactory.CreateDbContextAsync();
+    var company = await db.CompanyProfiles.AsNoTracking().FirstOrDefaultAsync()
+        ?? new NexVoce.Domain.Entities.CompanyProfile { CompanyName = "NexVoce" };
+
+    var bytes = pdfGen.GeneratePdf(summary, company);
+    var safeClient = new string((summary.Client?.Name ?? "Cliente").Where(c => char.IsLetterOrDigit(c) || c == '_' || c == '-').ToArray());
+    if (string.IsNullOrWhiteSpace(safeClient)) safeClient = "Cliente";
+    var fileName = $"SpeseForfettarie_{summary.Year}_{safeClient}_{summary.Id}.pdf";
+    return Results.File(bytes, "application/pdf", fileName);
+}).RequireAuthorization();
+
 app.MapGet("/api/files/job-thumb/{jobId:int}", async (int jobId, IDbContextFactory<NexVoceDbContext> dbFactory) =>
 {
     await using var db = await dbFactory.CreateDbContextAsync();

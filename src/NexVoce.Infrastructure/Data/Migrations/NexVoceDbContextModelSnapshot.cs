@@ -15,7 +15,7 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220104550_InitialCreate";
+    public override string LastMigrationId => "20261220165000_AddFlatRateExpenses";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -242,6 +242,7 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<decimal?>("DefaultDiscountPercent")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("DefaultOrderNumber")
@@ -316,6 +317,10 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("AddressLine2")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("BusinessRegistryNumber")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("City")
                     .IsRequired()
                     .HasColumnType("TEXT");
@@ -336,9 +341,11 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("DefaultDiscountPercent")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("DefaultVatRate")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Email")
@@ -438,6 +445,164 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Currencies");
             });
 
+        modelBuilder.Entity("NexVoce.Domain.Entities.FlatRateExpenseLine", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("AiNotes")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ArrivalNote")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<decimal>("DailyRateApplied")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Days")
+                    .HasColumnType("INTEGER");
+
+                b.Property<decimal>("DeductionAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("DeliveryNoteNumber")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Destination")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("IsAiEstimated")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Month")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Province")
+                    .IsRequired()
+                    .HasMaxLength(8)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RawRoute")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("SortOrder")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("SourceInvoiceId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("SourceInvoiceLineId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("SourceInvoiceNumber")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("SummaryId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("TripDateUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("ZoneTier")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("SummaryId", "Month", "SortOrder");
+
+                b.ToTable("FlatRateExpenseLines");
+            });
+
+        modelBuilder.Entity("NexVoce.Domain.Entities.FlatRateExpenseSummary", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("AiProviderInfo")
+                    .HasMaxLength(160)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("AiWarning")
+                    .HasColumnType("TEXT");
+
+                b.Property<decimal>("BorderingRegionDailyRate")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("ClientId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("CreatedByUserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("CurrencyCode")
+                    .IsRequired()
+                    .HasMaxLength(8)
+                    .HasColumnType("TEXT");
+
+                b.Property<decimal>("DailyRate")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("DepartureLocation")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("IncludeDraftInvoices")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Notes")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("RateMode")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("TotalDays")
+                    .HasColumnType("INTEGER");
+
+                b.Property<decimal>("TotalDeduction")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("TotalTrips")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("UpdatedAtUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("UsedAiEnrichment")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("VersionLabel")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Year")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ClientId");
+
+                b.HasIndex("Year", "ClientId");
+
+                b.ToTable("FlatRateExpenseSummaries");
+            });
+
         modelBuilder.Entity("NexVoce.Domain.Entities.Invoice", b =>
             {
                 b.Property<int>("Id")
@@ -459,15 +624,19 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("DiscountAmount")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("DiscountPercent")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("DiscountValueCalculated")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("DiscountedSubtotal")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime?>("DueDateUtc")
@@ -494,6 +663,7 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<decimal?>("MonthlySummaryExpectedSubtotal")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("MonthlySummaryWarning")
@@ -513,6 +683,7 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("RoundingEuro")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<int?>("SourceJobId")
@@ -522,36 +693,44 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<decimal>("Subtotal")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("SurchargeDescription")
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("SurchargePercent")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("SurchargePercentCalculated")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("SurchargeValue")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("TaxableFinal")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("TotalAmount")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime>("UpdatedAtUtc")
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("VatAmount")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("VatNature")
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("VatRatePercent")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.HasKey("Id");
@@ -591,6 +770,7 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<decimal>("Value")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("VatNature")
@@ -633,12 +813,14 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("LineTotal")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<int?>("ProductServiceId")
                     .HasColumnType("INTEGER");
 
                 b.Property<decimal>("Quantity")
+                    .HasPrecision(18, 4)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("RouteText")
@@ -660,6 +842,7 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<decimal>("UnitPrice")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.HasKey("Id");
@@ -676,6 +859,7 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<decimal>("BasePrice")
+                    .HasPrecision(18, 2)
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime>("CreatedAtUtc")
@@ -757,6 +941,28 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Job");
             });
 
+        modelBuilder.Entity("NexVoce.Domain.Entities.FlatRateExpenseLine", b =>
+            {
+                b.HasOne("NexVoce.Domain.Entities.FlatRateExpenseSummary", "Summary")
+                    .WithMany("Lines")
+                    .HasForeignKey("SummaryId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Summary");
+            });
+
+        modelBuilder.Entity("NexVoce.Domain.Entities.FlatRateExpenseSummary", b =>
+            {
+                b.HasOne("NexVoce.Domain.Entities.Client", "Client")
+                    .WithMany()
+                    .HasForeignKey("ClientId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Client");
+            });
+
         modelBuilder.Entity("NexVoce.Domain.Entities.Invoice", b =>
             {
                 b.HasOne("NexVoce.Domain.Entities.Client", "Client")
@@ -782,6 +988,11 @@ partial class NexVoceDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("NexVoce.Domain.Entities.AiProcessingJob", b =>
             {
                 b.Navigation("Items");
+            });
+
+        modelBuilder.Entity("NexVoce.Domain.Entities.FlatRateExpenseSummary", b =>
+            {
+                b.Navigation("Lines");
             });
 
         modelBuilder.Entity("NexVoce.Domain.Entities.Invoice", b =>

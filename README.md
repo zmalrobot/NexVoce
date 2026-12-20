@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Modern .NET 11 Blazor invoicing & AI agenda extraction web application for Linux</strong><br />
-  Dual DB (SQLite / MySQL) · QuestPDF &amp; FatturaPA XML · Vision AI Background Pipeline · Live Camera Capture · SMTP Email
+  Dual DB (SQLite / MySQL) · QuestPDF, ClosedXML &amp; FatturaPA XML · Vision AI Pipeline · Flat-Rate Expenses · Live Camera · SMTP Email
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@ Tutte le date vengono archiviate su database in **UTC** e convertite lato interf
 - Segreti applicativi (API Key AI, password MySQL, password SMTP) cifrati a riposo tramite **ASP.NET Core Data Protection**.
 
 ### Anagrafiche & Fatturazione Unificata
-- **Mia Azienda:** vista riepilogativa con logo aziendale e modalità modifica dedicata (dati fiscali, regime fiscale, IBAN, modalità di pagamento).
+- **Mia Azienda:** vista riepilogativa con logo aziendale e modalità modifica dedicata (dati fiscali, `Iscr. Impr. / REA`, regime fiscale, IBAN, modalità di pagamento).
 - **Clienti:** anagrafica completa con P.IVA, Codice SDI, PEC, **Email** e **Timezone** di riferimento.
 - **Prodotti / Servizi:** catalogo personalizzabile (es. `Km`, `Forfait`, `Consegna`, ecc.) con unità di misura, prezzo predefinito e template descrizione.
 - **Componenti Aggiuntivi:** gestione di sconti percentuali/fissi, aliquote IVA, maggiorazioni (es. rincaro gasolio) e arrotondamenti.
@@ -56,6 +56,15 @@ Tutte le date vengono archiviate su database in **UTC** e convertite lato interf
   - **Google AI API** (Gemini Vision).
   - **Strata / Endpoint OpenAI-compatible locale** (configurazione completa di base URL, API key opzionale, modello Vision, timeout e concorrenza).
 
+### Riassunto Annuale Spese Forfettarie
+- **Generazione Ibrida (Codice + AI):** combina query e calcoli matematici deterministici sulle fatture con arricchimento AI (tramite il provider configurato **Google AI API** o **Strata** locale) per estrarre la destinazione principale, la sigla provincia e stimare i giorni di trasferta (`Gg`), con **fallback deterministico non bloccante** in caso di errore/timeout del provider AI.
+- **Filtri e Multi-Versione:** filtra di default le sole fatture in stato `Completata` (con toggle opzionale per includere le `Bozze`) e avvisa senza bloccare in presenza di riassunti già esistenti per lo stesso **Anno + Cliente**, consentendo di salvare più versioni distinte.
+- **Tariffe Flessibili & Revisione Completa:** supporta sia la **tariffa unica giornaliera** configurabile (anche `0`/vuota in attesa del decreto MEF, con ricalcolo istantaneo) sia la modalità a **2 fasce regionali**, oltre a un editor completo per rivedere, correggere, aggiungere o rimuovere singole righe per mese.
+- **Esportazione Excel (`.xlsx`) e PDF:**
+  - **Excel (`.xlsx`):** workbook unico con foglio `Riepilogo Annuale` (formule cross-sheet) + 12 fogli mensili (`Gennaio..Dicembre`) in A4 orizzontale con formule `=SUM(...)`.
+  - **PDF:** A4 verticale coerente con lo stile grafico del PDF fattura di NexVoce (logo, intestazione aziendale, riepilogo annuale e dettaglio mensile).
+- **Coerenza Architetturale:** supporto completo a **RBAC** (`Admin`/`Editor` scrittura, `Viewer` sola lettura + export), **Dual DB (SQLite / MySQL)** inclusa la migrazione guidata (Wipe & Overwrite), date **UTC** convertite nella timezone del cliente, localizzazione **IT / EN**, temi **Chiaro / Scuro** e UI responsive con `MudSkeleton`.
+
 ### Dual Database (SQLite & MySQL) con Migrazione
 - Supporto nativo **SQLite** (zero configurazione) e **MySQL** tramite EF Core.
 - **Testa Connessione** nel Wizard e in Impostazioni.
@@ -70,7 +79,7 @@ Tutte le date vengono archiviate su database in **UTC** e convertite lato interf
 | **Runtime & Web** | .NET 11 (`net11.0`), ASP.NET Core Blazor Web App (Interactive Server) |
 | **UI & Componenti** | MudBlazor |
 | **Persistenza** | Entity Framework Core 11 (`Sqlite` + `MySql.EntityFrameworkCore`) |
-| **Export Documenti** | QuestPDF (PDF), `System.Xml.Linq` (FatturaPA `FPR12` XML) |
+| **Export Documenti** | QuestPDF (PDF), ClosedXML (Excel `.xlsx`), `System.Xml.Linq` (FatturaPA `FPR12` XML) |
 | **Email** | MailKit (SMTP / STARTTLS / SSL) |
 | **Media & Video** | `ffmpeg` (estrazione frame video multithread), WebRTC `getUserMedia` (fotocamera/webcam) |
 | **Test** | xUnit (`tests/NexVoce.Tests`) |

@@ -37,6 +37,8 @@ public class AiPipelineTests
             var idx = Interlocked.Increment(ref _calls);
             return Task.FromResult(responder(idx));
         }
+        public Task<string> CompleteJsonAsync(AiProviderConfig config, string systemPrompt, string userPrompt, CancellationToken ct = default) =>
+            Task.FromResult("{\"items\":[]}");
     }
 
     [Fact]

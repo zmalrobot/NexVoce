@@ -32,7 +32,9 @@ public class DatabaseMigrationService(
         "Invoices",
         "InvoiceLines",
         "AiJobs",
-        "AiJobItems"
+        "AiJobItems",
+        "FlatRateExpenseSummaries",
+        "FlatRateExpenseLines"
     ];
 
     public async Task<DbConnectionTestResult> TestConnectionAsync(DatabaseConfiguration config, CancellationToken ct = default)
@@ -144,6 +146,8 @@ public class DatabaseMigrationService(
         var invoiceLines = await src.InvoiceLines.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var aiJobs = await src.AiJobs.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var aiJobItems = await src.AiJobItems.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var flatRateSummaries = await src.FlatRateExpenseSummaries.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var flatRateLines = await src.FlatRateExpenseLines.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
 
         // Normalize all DateTime properties to UTC and detach navigation references
         foreach (var s in settings) s.UpdatedAtUtc = EnsureUtc(s.UpdatedAtUtc);
@@ -183,10 +187,23 @@ public class DatabaseMigrationService(
             item.ProcessedAtUtc = EnsureUtcNullable(item.ProcessedAtUtc);
             item.Job = null!;
         }
+        foreach (var summary in flatRateSummaries)
+        {
+            summary.CreatedAtUtc = EnsureUtc(summary.CreatedAtUtc);
+            summary.UpdatedAtUtc = EnsureUtc(summary.UpdatedAtUtc);
+            summary.Client = null;
+            summary.Lines = [];
+        }
+        foreach (var line in flatRateLines)
+        {
+            line.TripDateUtc = EnsureUtc(line.TripDateUtc);
+            line.Summary = null;
+        }
 
         return new DatabaseSnapshot(
             settings, currencies, companies, users, clients,
-            products, components, invoices, invoiceLines, aiJobs, aiJobItems);
+            products, components, invoices, invoiceLines, aiJobs, aiJobItems,
+            flatRateSummaries, flatRateLines);
     }
 
     private async Task WipeAndCreateSchemaAsync(DatabaseConfiguration targetConfig, CancellationToken ct)
@@ -282,6 +299,13 @@ public class DatabaseMigrationService(
 
         if (s.AiJobItems.Count > 0) target.AiJobItems.AddRange(s.AiJobItems);
         await target.SaveChangesAsync(ct);
+        progress?.Report(new DbMigrationProgress(90, "Copia riassunti spese forfettarie..."));
+
+        if (s.FlatRateExpenseSummaries.Count > 0) target.FlatRateExpenseSummaries.AddRange(s.FlatRateExpenseSummaries);
+        await target.SaveChangesAsync(ct);
+
+        if (s.FlatRateExpenseLines.Count > 0) target.FlatRateExpenseLines.AddRange(s.FlatRateExpenseLines);
+        await target.SaveChangesAsync(ct);
 
         await tx.CommitAsync(ct);
 
@@ -353,11 +377,14 @@ public class DatabaseMigrationService(
         List<Invoice> Invoices,
         List<InvoiceLine> InvoiceLines,
         List<AiProcessingJob> AiJobs,
-        List<AiProcessingJobItem> AiJobItems)
+        List<AiProcessingJobItem> AiJobItems,
+        List<FlatRateExpenseSummary> FlatRateExpenseSummaries,
+        List<FlatRateExpenseLine> FlatRateExpenseLines)
     {
         public int TotalRows =>
             SystemSettings.Count + Currencies.Count + CompanyProfiles.Count + Users.Count +
             Clients.Count + Products.Count + InvoiceComponents.Count + Invoices.Count +
-            InvoiceLines.Count + AiJobs.Count + AiJobItems.Count;
+            InvoiceLines.Count + AiJobs.Count + AiJobItems.Count +
+            FlatRateExpenseSummaries.Count + FlatRateExpenseLines.Count;
     }
 }

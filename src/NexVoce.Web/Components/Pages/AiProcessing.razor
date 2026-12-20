@@ -215,9 +215,15 @@ else
         <MudPaper Class="nexvoce-card pa-4 pa-sm-5 mb-4">
             <div class="d-flex align-center justify-space-between flex-wrap gap-3 mb-3">
                 <div class="d-flex align-center gap-3 flex-wrap" style="min-width: 0;">
-                    @if (!string.IsNullOrWhiteSpace(job.ThumbnailPath))
+                    @if (!string.IsNullOrWhiteSpace(job.ThumbnailPath) && File.Exists(job.ThumbnailPath))
                     {
                         <img src="/api/files/job-thumb/@job.Id" alt="thumb" style="width: 64px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--mud-palette-lines-default);" />
+                    }
+                    else
+                    {
+                        <div class="d-flex align-center justify-center" style="width: 64px; height: 48px; border-radius: 8px; border: 1px solid var(--mud-palette-lines-default); background: rgba(59, 130, 246, 0.08); flex-shrink: 0;">
+                            <MudIcon Icon="@Icons.Material.Outlined.AutoAwesome" Color="Color.Primary" Size="Size.Small" />
+                        </div>
                     }
                     <div style="min-width: 0;">
                         <MudText Typo="Typo.subtitle1" Style="word-break: break-word;">

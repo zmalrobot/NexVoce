@@ -33,6 +33,7 @@ public class LocalizationService
         ["Nav.Components"] = "Componenti",
         ["Nav.Invoices"] = "Fatture",
         ["Nav.AiProcessing"] = "Elaborazione AI",
+        ["Nav.FlatRateExpenses"] = "Spese Forfettarie",
         ["Nav.Settings"] = "Impostazioni",
         ["Nav.Logout"] = "Esci",
 
@@ -131,7 +132,32 @@ public class LocalizationService
         ["Ai.FfmpegAvailable"] = "ffmpeg disponibile: supporto video attivo",
         ["Ai.JobsHistory"] = "Job di Elaborazione",
         ["Ai.PagesProgress"] = "Pagine / Frame elaborati",
-        ["Ai.TakePhoto"] = "Scatta Foto"
+        ["Ai.TakePhoto"] = "Scatta Foto",
+
+        // Flat-Rate Expenses
+        ["FlatRate.Title"] = "Spese Forfettarie",
+        ["FlatRate.New"] = "Nuovo Riassunto",
+        ["FlatRate.Generate"] = "Genera",
+        ["FlatRate.Year"] = "Anno",
+        ["FlatRate.Client"] = "Cliente",
+        ["FlatRate.Version"] = "Versione / Etichetta",
+        ["FlatRate.Departure"] = "Località partenza",
+        ["FlatRate.RateMode"] = "Modalità Tariffa",
+        ["FlatRate.SingleRate"] = "Tariffa unica (€/gg)",
+        ["FlatRate.TwoTierRate"] = "2 fasce regionali (€/gg)",
+        ["FlatRate.DailyRate"] = "Tariffa giornaliera (€/gg)",
+        ["FlatRate.BorderingRate"] = "Tariffa regioni confinanti (€/gg)",
+        ["FlatRate.IncludeDrafts"] = "Includi fatture in bozza",
+        ["FlatRate.UseAi"] = "Usa arricchimento AI (destinazione, provincia, Gg)",
+        ["FlatRate.DuplicateWarning"] = "Esistono già riassunti salvati per questo Cliente e Anno. Puoi comunque creare una nuova versione distinta.",
+        ["FlatRate.TotalTrips"] = "Viaggi",
+        ["FlatRate.TotalDays"] = "Giorni (Gg)",
+        ["FlatRate.TotalDeduction"] = "Totale Deduzione",
+        ["FlatRate.ExportExcel"] = "Esporta Excel (.xlsx)",
+        ["FlatRate.ExportPdf"] = "Esporta PDF",
+        ["FlatRate.AddLine"] = "Aggiungi Viaggio",
+        ["FlatRate.Recalculate"] = "Ricalcola Totali",
+        ["FlatRate.AllMonths"] = "Tutti i mesi"
     };
 
     private static readonly Dictionary<string, string> En = new()
@@ -144,6 +170,7 @@ public class LocalizationService
         ["Nav.Components"] = "Components",
         ["Nav.Invoices"] = "Invoices",
         ["Nav.AiProcessing"] = "AI Processing",
+        ["Nav.FlatRateExpenses"] = "Flat-Rate Expenses",
         ["Nav.Settings"] = "Settings",
         ["Nav.Logout"] = "Sign Out",
 
@@ -242,6 +269,31 @@ public class LocalizationService
         ["Ai.FfmpegAvailable"] = "ffmpeg available: video support enabled",
         ["Ai.JobsHistory"] = "Processing Jobs",
         ["Ai.PagesProgress"] = "Pages / Frames processed",
-        ["Ai.TakePhoto"] = "Take Photo"
+        ["Ai.TakePhoto"] = "Take Photo",
+
+        // Flat-Rate Expenses
+        ["FlatRate.Title"] = "Flat-Rate Expenses",
+        ["FlatRate.New"] = "New Summary",
+        ["FlatRate.Generate"] = "Generate",
+        ["FlatRate.Year"] = "Year",
+        ["FlatRate.Client"] = "Client",
+        ["FlatRate.Version"] = "Version / Label",
+        ["FlatRate.Departure"] = "Departure location",
+        ["FlatRate.RateMode"] = "Rate Mode",
+        ["FlatRate.SingleRate"] = "Single daily rate (€/day)",
+        ["FlatRate.TwoTierRate"] = "2-tier regional rate (€/day)",
+        ["FlatRate.DailyRate"] = "Daily rate (€/day)",
+        ["FlatRate.BorderingRate"] = "Bordering regions rate (€/day)",
+        ["FlatRate.IncludeDrafts"] = "Include draft invoices",
+        ["FlatRate.UseAi"] = "Use AI enrichment (destination, province, days)",
+        ["FlatRate.DuplicateWarning"] = "One or more summaries already exist for this Client and Year. You can still create a new distinct version.",
+        ["FlatRate.TotalTrips"] = "Trips",
+        ["FlatRate.TotalDays"] = "Days",
+        ["FlatRate.TotalDeduction"] = "Total Deduction",
+        ["FlatRate.ExportExcel"] = "Export Excel (.xlsx)",
+        ["FlatRate.ExportPdf"] = "Export PDF",
+        ["FlatRate.AddLine"] = "Add Trip",
+        ["FlatRate.Recalculate"] = "Recalculate Totals",
+        ["FlatRate.AllMonths"] = "All months"
     };
 }

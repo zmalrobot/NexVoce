@@ -1,0 +1,542 @@
+@page "/flat-rate-expenses"
+@attribute [Authorize]
+@implements IDisposable
+@using System.Security.Claims
+@using Microsoft.EntityFrameworkCore
+@inject IFlatRateExpenseService ExpenseService
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject LocalizationService Loc
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+<PageTitle>NexVoce — @Loc["FlatRate.Title"]</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <MudText Typo="Typo.h5">@Loc["FlatRate.Title"]</MudText>
+    <div class="d-flex align-center gap-2 flex-wrap">
+        <AuthorizeView Roles="Admin,Editor">
+            <MudButton Variant="Variant.Filled"
+                       Color="Color.Primary"
+                       StartIcon="@(_showCreatePanel ? Icons.Material.Outlined.Close : Icons.Material.Outlined.Add)"
+                       OnClick="ToggleCreatePanelAsync"
+                       Disabled="_generating">
+                @(_showCreatePanel ? Loc["Common.Close"] : Loc["FlatRate.New"])
+            </MudButton>
+        </AuthorizeView>
+        <AuthorizeView Roles="Viewer">
+            <MudChip T="string" Color="Color.Warning" Variant="Variant.Outlined">@Loc["Common.ReadOnly"]</MudChip>
+        </AuthorizeView>
+    </div>
+</div>
+
+<!-- Create / Generate Panel (Admin & Editor only) -->
+@if (_showCreatePanel)
+{
+    <AuthorizeView Roles="Admin,Editor" Context="authCtx">
+        <MudPaper Class="nexvoce-card pa-4 pa-sm-6 mb-5">
+            <div class="d-flex align-center gap-2 mb-3">
+                <MudIcon Icon="@Icons.Material.Outlined.AutoAwesome" Color="Color.Primary" />
+                <MudText Typo="Typo.h6">@Loc["FlatRate.New"]</MudText>
+            </div>
+
+            @if (_existingDuplicateCount > 0)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Variant="Variant.Outlined" Class="mb-4">
+                    @Loc["FlatRate.DuplicateWarning"] (<b>@_existingDuplicateCount</b>)
+                </MudAlert>
+            }
+
+            <MudGrid Spacing="3">
+                <MudItem xs="12" sm="4" md="2">
+                    <MudNumericField T="int"
+                                     Value="_createReq.Year"
+                                     ValueChanged="OnCreateYearChangedAsync"
+                                     Label="@Loc["FlatRate.Year"]"
+                                     Min="2000" Max="2100"
+                                     Variant="Variant.Outlined"
+                                     Margin="Margin.Dense"
+                                     Disabled="_generating" />
+                </MudItem>
+
+                <MudItem xs="12" sm="8" md="4">
+                    <MudSelect T="int"
+                               Value="_createReq.ClientId"
+                               ValueChanged="OnCreateClientChangedAsync"
+                               Label="@Loc["FlatRate.Client"]"
+                               Variant="Variant.Outlined"
+                               Margin="Margin.Dense"
+                               Disabled="_generating">
+                        @foreach (var c in _clients)
+                        {
+                            <MudSelectItem Value="@c.Id">@c.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+
+                <MudItem xs="12" sm="6" md="3">
+                    <MudTextField @bind-Value="_createReq.VersionLabel"
+                                  Label="@Loc["FlatRate.Version"]"
+                                  Placeholder="es. Definitivo, v2, Con bozze..."
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Disabled="_generating" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6" md="3">
+                    <MudTextField @bind-Value="_createReq.DepartureLocation"
+                                  Label="@Loc["FlatRate.Departure"]"
+                                  Placeholder="es. MILANO"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Disabled="_generating" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6" md="4">
+                    <MudSelect T="FlatRateRateMode"
+                               @bind-Value="_createReq.RateMode"
+                               Label="@Loc["FlatRate.RateMode"]"
+                               Variant="Variant.Outlined"
+                               Margin="Margin.Dense"
+                               Disabled="_generating">
+                        <MudSelectItem Value="FlatRateRateMode.SingleRate">@Loc["FlatRate.SingleRate"]</MudSelectItem>
+                        <MudSelectItem Value="FlatRateRateMode.TwoTierRegional">@Loc["FlatRate.TwoTierRate"]</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+
+                <MudItem xs="12" sm="6" md="4">
+                    <MudNumericField T="decimal"
+                                     @bind-Value="_createReq.DailyRate"
+                                     Label="@(_createReq.RateMode == FlatRateRateMode.TwoTierRegional ? "Tariffa oltre confinanti (€/gg)" : Loc["FlatRate.DailyRate"])"
+                                     HelperText="Puoi lasciare 0 se il decreto MEF non è ancora uscito"
+                                     Min="0m"
+                                     Step="1m"
+                                     Format="N2"
+                                     Variant="Variant.Outlined"
+                                     Margin="Margin.Dense"
+                                     Disabled="_generating" />
+                </MudItem>
+
+                @if (_createReq.RateMode == FlatRateRateMode.TwoTierRegional)
+                {
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudNumericField T="decimal"
+                                         @bind-Value="_createReq.BorderingRegionDailyRate"
+                                         Label="@Loc["FlatRate.BorderingRate"]"
+                                         Min="0m"
+                                         Step="1m"
+                                         Format="N2"
+                                         Variant="Variant.Outlined"
+                                         Margin="Margin.Dense"
+                                         Disabled="_generating" />
+                    </MudItem>
+                }
+
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_createReq.Notes"
+                                  Label="Note (opzionale)"
+                                  Lines="2"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Disabled="_generating" />
+                </MudItem>
+
+                <MudItem xs="12" Class="d-flex align-center gap-6 flex-wrap">
+                    <MudSwitch T="bool" @bind-Value="_createReq.IncludeDraftInvoices" Color="Color.Primary" Label="@Loc["FlatRate.IncludeDrafts"]" Disabled="_generating" />
+                    <MudSwitch T="bool" @bind-Value="_createReq.UseAiEnrichment" Color="Color.Secondary" Label="@Loc["FlatRate.UseAi"]" Disabled="_generating" />
+                </MudItem>
+
+                @if (_generating)
+                {
+                    <MudItem xs="12">
+                        <div class="d-flex align-center justify-space-between mb-1 flex-wrap gap-2">
+                            <MudText Typo="Typo.caption" Color="Color.Primary">@_progressStage</MudText>
+                            <MudText Typo="Typo.caption" Style="font-weight: 600;">@_progressPercent%</MudText>
+                        </div>
+                        <MudProgressLinear Value="@_progressPercent" Color="Color.Primary" Rounded="true" Size="Size.Medium" Striped="true" />
+                    </MudItem>
+                }
+
+                <MudItem xs="12" Class="d-flex gap-2 flex-wrap mt-1">
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Primary"
+                               StartIcon="@Icons.Material.Outlined.AutoAwesome"
+                               OnClick="GenerateAsync"
+                               Disabled="@(_generating || _createReq.ClientId <= 0)">
+                        @(_generating ? "Generazione in corso..." : Loc["FlatRate.Generate"])
+                    </MudButton>
+                    @if (_generating)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Stop" OnClick="CancelGeneration">
+                            @Loc["Common.Cancel"]
+                        </MudButton>
+                    }
+                    else
+                    {
+                        <MudButton Variant="Variant.Outlined" OnClick="@(() => _showCreatePanel = false)">
+                            @Loc["Common.Cancel"]
+                        </MudButton>
+                    }
+                </MudItem>
+            </MudGrid>
+        </MudPaper>
+    </AuthorizeView>
+}
+
+<!-- Filter Bar -->
+<MudPaper Class="nexvoce-card pa-4 mb-4">
+    <MudGrid Spacing="2" Class="align-center">
+        <MudItem xs="12" sm="5" md="4">
+            <MudTextField @bind-Value="_search"
+                          @bind-Value:after="LoadListAsync"
+                          Placeholder="Cerca cliente, anno, versione..."
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Outlined.Search"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Immediate="true"
+                          DebounceInterval="250" />
+        </MudItem>
+        <MudItem xs="6" sm="3" md="2">
+            <MudSelect T="int?" Value="_filterYear" ValueChanged="OnFilterYearChangedAsync" Label="@Loc["FlatRate.Year"]" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true">
+                @foreach (var y in _availableYears)
+                {
+                    <MudSelectItem T="int?" Value="@y">@y</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="6" sm="4" md="4">
+            <MudSelect T="int?" Value="_filterClientId" ValueChanged="OnFilterClientChangedAsync" Label="@Loc["FlatRate.Client"]" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true">
+                @foreach (var c in _clients)
+                {
+                    <MudSelectItem T="int?" Value="@c.Id">@c.Name</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="12" md="2" Class="d-flex justify-end">
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="LoadListAsync" FullWidth="true">
+                @Loc["Common.Refresh"]
+            </MudButton>
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
+<!-- Summaries List Table -->
+<MudPaper Class="nexvoce-card pa-2 pa-sm-4">
+    @if (_loading)
+    {
+        <div class="pa-4">
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="44px" Class="mb-2" />
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="44px" Class="mb-2" />
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="44px" />
+        </div>
+    }
+    else
+    {
+        <MudTable Items="_summaries" Hover="true" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm" HorizontalScrollbar="true">
+            <HeaderContent>
+                <MudTh>@Loc["FlatRate.Year"]</MudTh>
+                <MudTh>@Loc["FlatRate.Client"]</MudTh>
+                <MudTh>@Loc["FlatRate.Version"]</MudTh>
+                <MudTh>@Loc["FlatRate.TotalTrips"] / Gg</MudTh>
+                <MudTh>@Loc["FlatRate.TotalDeduction"]</MudTh>
+                <MudTh>Creato il</MudTh>
+                <MudTh>@Loc["Common.Actions"]</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="@Loc["FlatRate.Year"]">
+                    <MudLink Href="@($"/flat-rate-expenses/{context.Id}")" Style="font-weight: 700;">@context.Year</MudLink>
+                </MudTd>
+                <MudTd DataLabel="@Loc["FlatRate.Client"]">@(context.Client?.Name ?? "-")</MudTd>
+                <MudTd DataLabel="@Loc["FlatRate.Version"]">
+                    <div class="d-flex align-center gap-2 flex-wrap">
+                        <span>@(string.IsNullOrWhiteSpace(context.VersionLabel) ? $"#{context.Id}" : context.VersionLabel)</span>
+                        @if (context.UsedAiEnrichment)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Outlined">AI</MudChip>
+                        }
+                        @if (context.IncludeDraftInvoices)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">+Bozze</MudChip>
+                        }
+                    </div>
+                </MudTd>
+                <MudTd DataLabel="@Loc["FlatRate.TotalTrips"]">
+                    <b>@context.TotalTrips</b> viaggi · @context.TotalDays gg
+                </MudTd>
+                <MudTd DataLabel="@Loc["FlatRate.TotalDeduction"]">
+                    <b>@DateTimeDisplayHelper.FormatCurrency(context.TotalDeduction, context.CurrencyCode)</b>
+                </MudTd>
+                <MudTd DataLabel="Creato il">
+                    @DateTimeDisplayHelper.FormatClientDate(context.CreatedAtUtc, context.Client?.TimeZoneId)
+                </MudTd>
+                <MudTd DataLabel="@Loc["Common.Actions"]">
+                    <div class="nexvoce-table-actions">
+                        <MudTooltip Text="@Loc["FlatRate.ExportExcel"]">
+                            <MudIconButton Icon="@Icons.Material.Outlined.TableView"
+                                           Color="Color.Success"
+                                           Size="Size.Small"
+                                           Href="@($"/api/flat-rate-expenses/{context.Id}/xlsx")"
+                                           Target="_blank" />
+                        </MudTooltip>
+                        <MudTooltip Text="@Loc["FlatRate.ExportPdf"]">
+                            <MudIconButton Icon="@Icons.Material.Outlined.PictureAsPdf"
+                                           Color="Color.Primary"
+                                           Size="Size.Small"
+                                           Href="@($"/api/flat-rate-expenses/{context.Id}/pdf")"
+                                           Target="_blank" />
+                        </MudTooltip>
+                        <MudTooltip Text="@Loc["Common.Edit"]">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Edit"
+                                           Color="Color.Default"
+                                           Size="Size.Small"
+                                           Href="@($"/flat-rate-expenses/{context.Id}")" />
+                        </MudTooltip>
+                        <AuthorizeView Roles="Admin,Editor" Context="delCtx">
+                            <MudTooltip Text="@Loc["Common.Delete"]">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Delete"
+                                               Color="Color.Error"
+                                               Size="Size.Small"
+                                               OnClick="@(() => DeleteAsync(context))" />
+                            </MudTooltip>
+                        </AuthorizeView>
+                    </div>
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <MudText Class="pa-6 text-center" Color="Color.Secondary">@Loc["Common.NoData"]</MudText>
+            </NoRecordsContent>
+        </MudTable>
+    }
+</MudPaper>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private bool _loading = true;
+    private bool _showCreatePanel;
+    private bool _generating;
+    private int _progressPercent;
+    private string _progressStage = string.Empty;
+    private int _existingDuplicateCount;
+    private CancellationTokenSource? _genCts;
+
+    private string _search = string.Empty;
+    private int? _filterYear;
+    private int? _filterClientId;
+    private List<int> _availableYears = [];
+    private List<Client> _clients = [];
+    private List<FlatRateExpenseSummary> _summaries = [];
+
+    private FlatRateGenerateRequest _createReq = new()
+    {
+        Year = DateTime.UtcNow.Year,
+        RateMode = FlatRateRateMode.SingleRate,
+        DailyRate = 0m,
+        BorderingRegionDailyRate = 56m,
+        UseAiEnrichment = true
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        await LoadClientsAndYearsAsync();
+        await LoadListAsync();
+    }
+
+    private async Task LoadClientsAndYearsAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _clients = await db.Clients.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.Name).ToListAsync();
+
+        var invYears = await db.Invoices.AsNoTracking()
+            .Select(i => i.IssueDateUtc.Year)
+            .Distinct()
+            .ToListAsync();
+        var sumYears = await db.FlatRateExpenseSummaries.AsNoTracking()
+            .Select(s => s.Year)
+            .Distinct()
+            .ToListAsync();
+
+        _availableYears = invYears.Concat(sumYears).Append(DateTime.UtcNow.Year)
+            .Distinct()
+            .OrderByDescending(y => y)
+            .ToList();
+
+        if (_clients.Count > 0 && _createReq.ClientId == 0)
+        {
+            _createReq.ClientId = _clients[0].Id;
+            _createReq.DepartureLocation = (_clients[0].City ?? string.Empty).Trim().ToUpperInvariant();
+        }
+    }
+
+    private async Task LoadListAsync()
+    {
+        _loading = true;
+        try
+        {
+            _summaries = await ExpenseService.ListAsync(_filterYear, _filterClientId, _search);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task ToggleCreatePanelAsync()
+    {
+        _showCreatePanel = !_showCreatePanel;
+        if (_showCreatePanel)
+        {
+            await RefreshDuplicateCountAsync();
+        }
+    }
+
+    private async Task OnCreateYearChangedAsync(int year)
+    {
+        _createReq.Year = year;
+        await RefreshDuplicateCountAsync();
+    }
+
+    private async Task OnCreateClientChangedAsync(int clientId)
+    {
+        _createReq.ClientId = clientId;
+        var client = _clients.FirstOrDefault(c => c.Id == clientId);
+        if (client is not null && !string.IsNullOrWhiteSpace(client.City))
+        {
+            _createReq.DepartureLocation = client.City.Trim().ToUpperInvariant();
+        }
+        await RefreshDuplicateCountAsync();
+    }
+
+    private async Task RefreshDuplicateCountAsync()
+    {
+        if (_createReq.ClientId > 0)
+        {
+            _existingDuplicateCount = await ExpenseService.CountExistingAsync(_createReq.Year, _createReq.ClientId);
+        }
+        else
+        {
+            _existingDuplicateCount = 0;
+        }
+    }
+
+    private async Task OnFilterYearChangedAsync(int? year)
+    {
+        _filterYear = year;
+        await LoadListAsync();
+    }
+
+    private async Task OnFilterClientChangedAsync(int? clientId)
+    {
+        _filterClientId = clientId;
+        await LoadListAsync();
+    }
+
+    private async Task<bool> CanEditAsync()
+    {
+        if (AuthStateTask is null) return false;
+        var state = await AuthStateTask;
+        return state.User.IsInRole("Admin") || state.User.IsInRole("Editor");
+    }
+
+    private async Task<int?> GetCurrentUserIdAsync()
+    {
+        if (AuthStateTask is null) return null;
+        var state = await AuthStateTask;
+        var idStr = state.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        return int.TryParse(idStr, out var uid) ? uid : null;
+    }
+
+    private async Task GenerateAsync()
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add("Permessi insufficienti.", Severity.Error);
+            return;
+        }
+
+        _generating = true;
+        _progressPercent = 2;
+        _progressStage = "Avvio generazione...";
+        _genCts?.Dispose();
+        _genCts = new CancellationTokenSource();
+
+        try
+        {
+            _createReq.CreatedByUserId = await GetCurrentUserIdAsync();
+
+            var progress = new Progress<FlatRateGenerationProgress>(p =>
+            {
+                _progressPercent = p.Percent;
+                _progressStage = p.Stage;
+                _ = InvokeAsync(StateHasChanged);
+            });
+
+            var result = await ExpenseService.GenerateAsync(_createReq, progress, _genCts.Token);
+            if (!result.Success || result.Summary is null)
+            {
+                Snackbar.Add(result.Error ?? Loc["Common.Error"], Severity.Error);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(result.Warning))
+            {
+                Snackbar.Add(result.Warning, Severity.Warning, cfg => cfg.VisibleStateDuration = 7000);
+            }
+            else
+            {
+                Snackbar.Add($"Riassunto {result.Summary.Year} generato ({result.Summary.TotalTrips} viaggi).", Severity.Success);
+            }
+
+            Nav.NavigateTo($"/flat-rate-expenses/{result.Summary.Id}");
+        }
+        catch (OperationCanceledException)
+        {
+            Snackbar.Add("Generazione annullata.", Severity.Info);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Errore durante la generazione: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _generating = false;
+            _genCts?.Dispose();
+            _genCts = null;
+        }
+    }
+
+    private void CancelGeneration() => _genCts?.Cancel();
+
+    private async Task DeleteAsync(FlatRateExpenseSummary item)
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add("Permessi insufficienti.", Severity.Error);
+            return;
+        }
+
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            Loc["Common.Delete"],
+            $"Eliminare il riassunto Spese Forfettarie {item.Year} ({item.Client?.Name ?? "-"})?",
+            yesText: Loc["Common.Delete"],
+            cancelText: Loc["Common.Cancel"]);
+
+        if (confirmed == true)
+        {
+            await ExpenseService.DeleteAsync(item.Id);
+            Snackbar.Add(Loc["Common.DeletedSuccess"], Severity.Success);
+            await LoadListAsync();
+        }
+    }
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Loc.OnLanguageChanged -= HandleLanguageChanged;
+        _genCts?.Cancel();
+        _genCts?.Dispose();
+    }
+}

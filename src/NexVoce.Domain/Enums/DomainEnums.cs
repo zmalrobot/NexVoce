@@ -58,3 +58,15 @@ public enum InvoiceComponentType
     SurchargeValue = 4,
     SurchargePercent = 5
 }
+
+public enum FlatRateRateMode
+{
+    SingleRate = 0,
+    TwoTierRegional = 1
+}
+
+public enum FlatRateZoneTier
+{
+    Standard = 0,
+    BorderingRegion = 1
+}

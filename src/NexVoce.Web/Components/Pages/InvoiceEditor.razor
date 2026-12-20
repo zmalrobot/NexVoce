@@ -285,7 +285,16 @@ else
                         <MudText Typo="Typo.subtitle1">@Loc["Invoice.SourcePreview"]</MudText>
                         <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" OnClick="@(() => _previewLine = null)" />
                     </div>
-                    <img src="/api/files/source/@_previewLine.Id" alt="Foto agenda sorgente" class="nexvoce-invoice-thumb" />
+                    @if (!string.IsNullOrWhiteSpace(_previewLine.SourceImagePath) && File.Exists(_previewLine.SourceImagePath))
+                    {
+                        <img src="/api/files/source/@_previewLine.Id" alt="Foto agenda sorgente" class="nexvoce-invoice-thumb" />
+                    }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Variant="Variant.Outlined">
+                            Immagine sorgente non disponibile su questo server.
+                        </MudAlert>
+                    }
                     @if (_previewLine.AiConfidence.HasValue)
                     {
                         <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2 d-block">

@@ -106,6 +106,7 @@ else if (!_isEditMode)
                     @RenderInfoRow("Ragione Sociale", _company.CompanyName)
                     @RenderInfoRow("Partita IVA", _company.VatNumber)
                     @RenderInfoRow("Codice Fiscale", _company.TaxCode)
+                    @RenderInfoRow("Iscr. Impr. / REA", _company.BusinessRegistryNumber)
                     @RenderInfoRow("Regime Fiscale", _company.RegimeFiscale)
                 </MudPaper>
             </MudItem>
@@ -190,6 +191,9 @@ else
 
                 <MudItem xs="12" sm="4">
                     <MudTextField @bind-Value="_company.RegimeFiscale" Label="Regime Fiscale (FatturaPA, es. RF01)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_company.BusinessRegistryNumber" Label="Iscr. Impr. / REA (opzionale)" Variant="Variant.Outlined" Margin="Margin.Dense" />
                 </MudItem>
                 <MudItem xs="12" sm="4">
                     <MudTextField @bind-Value="_company.Phone" Label="Telefono" Variant="Variant.Outlined" Margin="Margin.Dense" />

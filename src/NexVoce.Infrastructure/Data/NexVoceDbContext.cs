@@ -51,6 +51,8 @@ public class NexVoceDbContext(DbContextOptions<NexVoceDbContext> options) : DbCo
     public DbSet<AiProcessingJob> AiJobs => Set<AiProcessingJob>();
     public DbSet<AiProcessingJobItem> AiJobItems => Set<AiProcessingJobItem>();
     public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
+    public DbSet<FlatRateExpenseSummary> FlatRateExpenseSummaries => Set<FlatRateExpenseSummary>();
+    public DbSet<FlatRateExpenseLine> FlatRateExpenseLines => Set<FlatRateExpenseLine>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -80,6 +82,7 @@ public class NexVoceDbContext(DbContextOptions<NexVoceDbContext> options) : DbCo
             e.Property(x => x.CompanyName).HasMaxLength(200).IsRequired();
             e.Property(x => x.VatNumber).HasMaxLength(32);
             e.Property(x => x.TaxCode).HasMaxLength(32);
+            e.Property(x => x.BusinessRegistryNumber).HasMaxLength(128);
             e.Property(x => x.RegimeFiscale).HasMaxLength(8);
             e.Property(x => x.Country).HasMaxLength(4);
             e.Property(x => x.DefaultCurrencyCode).HasMaxLength(8);
@@ -177,6 +180,35 @@ public class NexVoceDbContext(DbContextOptions<NexVoceDbContext> options) : DbCo
         {
             e.HasKey(x => x.Key);
             e.Property(x => x.Key).HasMaxLength(128).IsRequired();
+        });
+
+        modelBuilder.Entity<FlatRateExpenseSummary>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.Year, x.ClientId });
+            e.Property(x => x.VersionLabel).HasMaxLength(128);
+            e.Property(x => x.DepartureLocation).HasMaxLength(128);
+            e.Property(x => x.CurrencyCode).HasMaxLength(8);
+            e.Property(x => x.AiProviderInfo).HasMaxLength(160);
+            e.HasOne(x => x.Client)
+                .WithMany()
+                .HasForeignKey(x => x.ClientId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasMany(x => x.Lines)
+                .WithOne(l => l.Summary)
+                .HasForeignKey(l => l.SummaryId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<FlatRateExpenseLine>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.SummaryId, x.Month, x.SortOrder });
+            e.Property(x => x.SourceInvoiceNumber).HasMaxLength(64);
+            e.Property(x => x.Destination).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Province).HasMaxLength(8);
+            e.Property(x => x.ArrivalNote).HasMaxLength(64);
+            e.Property(x => x.DeliveryNoteNumber).HasMaxLength(32);
         });
     }
 }

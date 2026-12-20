@@ -1,0 +1,512 @@
+@page "/flat-rate-expenses/{Id:int}"
+@attribute [Authorize]
+@implements IDisposable
+@inject IFlatRateExpenseService ExpenseService
+@inject LocalizationService Loc
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+
+<PageTitle>NexVoce — @Loc["FlatRate.Title"] @(_summary?.Year)</PageTitle>
+
+@if (_loading)
+{
+    <MudSkeleton SkeletonType="SkeletonType.Text" Width="280px" Height="38px" Class="mb-4" />
+    <MudGrid Class="mb-4">
+        @for (var i = 0; i < 4; i++)
+        {
+            <MudItem xs="6" md="3">
+                <MudPaper Class="nexvoce-kpi-card">
+                    <MudSkeleton SkeletonType="SkeletonType.Text" Width="60%" />
+                    <MudSkeleton SkeletonType="SkeletonType.Text" Height="32px" Width="80%" Class="mt-2" />
+                </MudPaper>
+            </MudItem>
+        }
+    </MudGrid>
+    <MudPaper Class="nexvoce-card pa-6">
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="220px" />
+    </MudPaper>
+}
+else if (_summary is null)
+{
+    <MudAlert Severity="Severity.Error">Riassunto Spese Forfettarie non trovato.</MudAlert>
+    <MudButton Class="mt-3" Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ArrowBack" Href="/flat-rate-expenses">
+        @Loc["Common.Back"]
+    </MudButton>
+}
+else
+{
+    <!-- Header Action Bar -->
+    <div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+        <div class="d-flex align-center gap-2 flex-wrap">
+            <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" Href="/flat-rate-expenses" />
+            <div>
+                <MudText Typo="Typo.h5">@Loc["FlatRate.Title"] @_summary.Year — @(_summary.Client?.Name ?? "-")</MudText>
+                @if (!string.IsNullOrWhiteSpace(_summary.AiProviderInfo))
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        AI: @_summary.AiProviderInfo · Creato il @DateTimeDisplayHelper.FormatClientDate(_summary.CreatedAtUtc, _summary.Client?.TimeZoneId)
+                    </MudText>
+                }
+            </div>
+        </div>
+
+        <div class="d-flex align-center gap-2 flex-wrap">
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Success"
+                       StartIcon="@Icons.Material.Outlined.TableView"
+                       Href="@($"/api/flat-rate-expenses/{_summary.Id}/xlsx")"
+                       Target="_blank">
+                Excel (.xlsx)
+            </MudButton>
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Primary"
+                       StartIcon="@Icons.Material.Outlined.PictureAsPdf"
+                       Href="@($"/api/flat-rate-expenses/{_summary.Id}/pdf")"
+                       Target="_blank">
+                PDF
+            </MudButton>
+            @if (_canEdit)
+            {
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           StartIcon="@Icons.Material.Outlined.Save"
+                           OnClick="SaveAsync"
+                           Disabled="_saving">
+                    @(_saving ? "Salvataggio..." : Loc["Common.Save"])
+                </MudButton>
+            }
+            else
+            {
+                <MudChip T="string" Color="Color.Warning" Variant="Variant.Outlined">@Loc["Common.ReadOnly"]</MudChip>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_summary.AiWarning))
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Variant="Variant.Outlined" Class="mb-4">
+            @_summary.AiWarning
+        </MudAlert>
+    }
+
+    <!-- KPI Strip -->
+    <MudGrid Class="mb-4" Spacing="3">
+        <MudItem xs="6" md="3">
+            <MudPaper Class="nexvoce-kpi-card">
+                <MudText Typo="Typo.body2" Color="Color.Secondary">@Loc["FlatRate.TotalTrips"]</MudText>
+                <MudText Typo="Typo.h5" Class="mt-1">@_summary.TotalTrips</MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="6" md="3">
+            <MudPaper Class="nexvoce-kpi-card">
+                <MudText Typo="Typo.body2" Color="Color.Secondary">@Loc["FlatRate.TotalDays"]</MudText>
+                <MudText Typo="Typo.h5" Class="mt-1">@_summary.TotalDays</MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="6" md="3">
+            <MudPaper Class="nexvoce-kpi-card">
+                <MudText Typo="Typo.body2" Color="Color.Secondary">@Loc["FlatRate.TotalDeduction"]</MudText>
+                <MudText Typo="Typo.h5" Color="Color.Primary" Class="mt-1">
+                    @DateTimeDisplayHelper.FormatCurrency(_summary.TotalDeduction, _summary.CurrencyCode)
+                </MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="6" md="3">
+            <MudPaper Class="nexvoce-kpi-card">
+                <MudText Typo="Typo.body2" Color="Color.Secondary">Righe stimate AI</MudText>
+                <MudText Typo="Typo.h5" Class="mt-1">@_summary.Lines.Count(l => l.IsAiEstimated) / @_summary.Lines.Count</MudText>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+
+    <!-- Summary Settings & Rate Controls -->
+    <MudPaper Class="nexvoce-card pa-4 pa-sm-5 mb-4">
+        <MudGrid Spacing="3" Class="align-end">
+            <MudItem xs="12" sm="4" md="3">
+                <MudTextField @bind-Value="_summary.VersionLabel"
+                              Label="@Loc["FlatRate.Version"]"
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              Disabled="!_canEdit" />
+            </MudItem>
+            <MudItem xs="12" sm="4" md="3">
+                <MudTextField @bind-Value="_summary.DepartureLocation"
+                              Label="@Loc["FlatRate.Departure"]"
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              Disabled="!_canEdit" />
+            </MudItem>
+            <MudItem xs="12" sm="4" md="2">
+                <MudSelect T="FlatRateRateMode"
+                           Value="_summary.RateMode"
+                           ValueChanged="OnRateModeChanged"
+                           Label="@Loc["FlatRate.RateMode"]"
+                           Variant="Variant.Outlined"
+                           Margin="Margin.Dense"
+                           Disabled="!_canEdit">
+                    <MudSelectItem Value="FlatRateRateMode.SingleRate">@Loc["FlatRate.SingleRate"]</MudSelectItem>
+                    <MudSelectItem Value="FlatRateRateMode.TwoTierRegional">@Loc["FlatRate.TwoTierRate"]</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="6" sm="4" md="2">
+                <MudNumericField T="decimal"
+                                 Value="_summary.DailyRate"
+                                 ValueChanged="OnDailyRateChanged"
+                                 Label="@(_summary.RateMode == FlatRateRateMode.TwoTierRegional ? "Oltre (€/gg)" : Loc["FlatRate.DailyRate"])"
+                                 Min="0m"
+                                 Format="N2"
+                                 Variant="Variant.Outlined"
+                                 Margin="Margin.Dense"
+                                 Disabled="!_canEdit" />
+            </MudItem>
+            @if (_summary.RateMode == FlatRateRateMode.TwoTierRegional)
+            {
+                <MudItem xs="6" sm="4" md="2">
+                    <MudNumericField T="decimal"
+                                     Value="_summary.BorderingRegionDailyRate"
+                                     ValueChanged="OnBorderingRateChanged"
+                                     Label="Confinanti (€/gg)"
+                                     Min="0m"
+                                     Format="N2"
+                                     Variant="Variant.Outlined"
+                                     Margin="Margin.Dense"
+                                     Disabled="!_canEdit" />
+                </MudItem>
+            }
+            <MudItem xs="12" sm="8" md="@(_summary.RateMode == FlatRateRateMode.TwoTierRegional ? 10 : 10)">
+                <MudTextField @bind-Value="_summary.Notes"
+                              Label="Note"
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              Disabled="!_canEdit" />
+            </MudItem>
+            @if (_canEdit)
+            {
+                <MudItem xs="12" sm="4" md="2">
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Secondary"
+                               StartIcon="@Icons.Material.Outlined.Calculate"
+                               OnClick="RecalculateAll"
+                               FullWidth="true">
+                        @Loc["FlatRate.Recalculate"]
+                    </MudButton>
+                </MudItem>
+            }
+        </MudGrid>
+    </MudPaper>
+
+    <!-- Month Filter & Lines Editor -->
+    <MudPaper Class="nexvoce-card pa-4 pa-sm-5">
+        <div class="d-flex justify-space-between align-center flex-wrap gap-2 mb-3">
+            <div class="d-flex align-center gap-1 flex-wrap">
+                <MudChip T="int?"
+                         Color="@(_selectedMonth == null ? Color.Primary : Color.Default)"
+                         Variant="@(_selectedMonth == null ? Variant.Filled : Variant.Outlined)"
+                         Size="Size.Small"
+                         OnClick="@(() => _selectedMonth = null)">
+                    @Loc["FlatRate.AllMonths"] (@_summary.Lines.Count)
+                </MudChip>
+                @for (var m = 1; m <= 12; m++)
+                {
+                    var monthNum = m;
+                    var count = _summary.Lines.Count(l => l.Month == monthNum);
+                    <MudChip T="int?"
+                             Color="@(_selectedMonth == monthNum ? Color.Primary : Color.Default)"
+                             Variant="@(_selectedMonth == monthNum ? Variant.Filled : Variant.Outlined)"
+                             Size="Size.Small"
+                             OnClick="@(() => _selectedMonth = monthNum)">
+                        @ShortMonths[monthNum] @(count > 0 ? $"({count})" : "")
+                    </MudChip>
+                }
+            </div>
+
+            @if (_canEdit)
+            {
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Primary"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Outlined.Add"
+                           OnClick="AddLine">
+                    @Loc["FlatRate.AddLine"]
+                </MudButton>
+            }
+        </div>
+
+        <MudTable Items="FilteredLines" Hover="true" Dense="true" Elevation="0" Breakpoint="Breakpoint.Md" HorizontalScrollbar="true">
+            <HeaderContent>
+                <MudTh>Data</MudTh>
+                <MudTh>Destinazione</MudTh>
+                <MudTh>Prov.</MudTh>
+                <MudTh>Gg</MudTh>
+                @if (_summary.RateMode == FlatRateRateMode.TwoTierRegional)
+                {
+                    <MudTh>Fascia</MudTh>
+                }
+                <MudTh>Deduzione</MudTh>
+                <MudTh>N° DDT</MudTh>
+                <MudTh>Origine</MudTh>
+                @if (_canEdit)
+                {
+                    <MudTh></MudTh>
+                }
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Data" Style="min-width: 145px;">
+                    <MudDatePicker Date="@GetLocalDate(context.TripDateUtc)"
+                                   DateChanged="@(d => OnLineDateChanged(context, d))"
+                                   DateFormat="dd/MM/yyyy"
+                                   Variant="Variant.Outlined"
+                                   Margin="Margin.Dense"
+                                   Disabled="!_canEdit" />
+                </MudTd>
+                <MudTd DataLabel="Destinazione" Style="min-width: 180px;">
+                    <MudTextField @bind-Value="context.Destination"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Disabled="!_canEdit" />
+                </MudTd>
+                <MudTd DataLabel="Prov." Style="min-width: 78px;">
+                    <MudTextField Value="@context.Province"
+                                  ValueChanged="@((string v) => OnLineProvinceChanged(context, v))"
+                                  MaxLength="4"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Disabled="!_canEdit" />
+                </MudTd>
+                <MudTd DataLabel="Gg" Style="min-width: 82px;">
+                    <MudNumericField T="int"
+                                     Value="@context.Days"
+                                     ValueChanged="@(d => OnLineDaysChanged(context, d))"
+                                     Min="1" Max="10"
+                                     Variant="Variant.Outlined"
+                                     Margin="Margin.Dense"
+                                     Disabled="!_canEdit" />
+                </MudTd>
+                @if (_summary.RateMode == FlatRateRateMode.TwoTierRegional)
+                {
+                    <MudTd DataLabel="Fascia" Style="min-width: 135px;">
+                        <MudSelect T="FlatRateZoneTier"
+                                   Value="@context.ZoneTier"
+                                   ValueChanged="@(t => OnLineTierChanged(context, t))"
+                                   Variant="Variant.Outlined"
+                                   Margin="Margin.Dense"
+                                   Disabled="!_canEdit">
+                            <MudSelectItem Value="FlatRateZoneTier.Standard">Oltre</MudSelectItem>
+                            <MudSelectItem Value="FlatRateZoneTier.BorderingRegion">Confinanti</MudSelectItem>
+                        </MudSelect>
+                    </MudTd>
+                }
+                <MudTd DataLabel="Deduzione" Style="min-width: 100px;">
+                    <b>@DateTimeDisplayHelper.FormatCurrency(context.DeductionAmount, _summary.CurrencyCode)</b>
+                </MudTd>
+                <MudTd DataLabel="N° DDT" Style="min-width: 130px;">
+                    <MudTextField @bind-Value="context.DeliveryNoteNumber"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Disabled="!_canEdit" />
+                </MudTd>
+                <MudTd DataLabel="Origine">
+                    <div class="d-flex align-center gap-1">
+                        @if (context.IsAiEstimated)
+                        {
+                            <MudTooltip Text="@BuildAiTooltip(context)">
+                                <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Outlined">AI</MudChip>
+                            </MudTooltip>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(context.SourceInvoiceNumber))
+                        {
+                            <MudTooltip Text="@(context.RawRoute ?? $"Fattura {context.SourceInvoiceNumber}")">
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">Fatt. @context.SourceInvoiceNumber</MudText>
+                            </MudTooltip>
+                        }
+                    </div>
+                </MudTd>
+                @if (_canEdit)
+                {
+                    <MudTd>
+                        <MudTooltip Text="@Loc["Common.Delete"]">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Delete"
+                                           Color="Color.Error"
+                                           Size="Size.Small"
+                                           OnClick="@(() => RemoveLine(context))" />
+                        </MudTooltip>
+                    </MudTd>
+                }
+            </RowTemplate>
+            <NoRecordsContent>
+                <MudText Class="pa-4 text-center" Color="Color.Secondary">@Loc["Common.NoData"]</MudText>
+            </NoRecordsContent>
+        </MudTable>
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private static readonly string[] ShortMonths =
+        ["", "Gen", "Feb", "Mar", "Apr", "Mag", "Giu", "Lug", "Ago", "Set", "Ott", "Nov", "Dic"];
+
+    private bool _loading = true;
+    private bool _saving;
+    private bool _canEdit;
+    private int? _selectedMonth;
+    private FlatRateExpenseSummary? _summary;
+
+    private IEnumerable<FlatRateExpenseLine> FilteredLines =>
+        _summary is null
+            ? []
+            : (_selectedMonth.HasValue
+                ? _summary.Lines.Where(l => l.Month == _selectedMonth.Value)
+                : _summary.Lines);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        if (AuthStateTask is not null)
+        {
+            var state = await AuthStateTask;
+            _canEdit = state.User.IsInRole("Admin") || state.User.IsInRole("Editor");
+        }
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            _summary = await ExpenseService.GetByIdAsync(Id);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private DateTime? GetLocalDate(DateTime utc) =>
+        FlatRateExpenseCalculator.ConvertUtcToClientLocal(utc, _summary?.Client?.TimeZoneId).Date;
+
+    private void OnLineDateChanged(FlatRateExpenseLine line, DateTime? newDate)
+    {
+        if (newDate is null || _summary is null) return;
+        line.TripDateUtc = DateTime.SpecifyKind(newDate.Value.Date.AddHours(12), DateTimeKind.Utc);
+        line.Month = newDate.Value.Month;
+        FlatRateExpenseCalculator.Recalculate(_summary, inferTierFromProvince: false);
+    }
+
+    private void OnLineProvinceChanged(FlatRateExpenseLine line, string val)
+    {
+        if (_summary is null) return;
+        line.Province = (val ?? string.Empty).Trim().ToUpperInvariant();
+        if (_summary.RateMode == FlatRateRateMode.TwoTierRegional)
+        {
+            line.ZoneTier = FlatRateExpenseCalculator.InferZoneTierFromProvince(line.Province);
+        }
+        FlatRateExpenseCalculator.Recalculate(_summary, inferTierFromProvince: false);
+    }
+
+    private void OnLineDaysChanged(FlatRateExpenseLine line, int days)
+    {
+        if (_summary is null) return;
+        line.Days = Math.Max(1, days);
+        FlatRateExpenseCalculator.Recalculate(_summary, inferTierFromProvince: false);
+    }
+
+    private void OnLineTierChanged(FlatRateExpenseLine line, FlatRateZoneTier tier)
+    {
+        if (_summary is null) return;
+        line.ZoneTier = tier;
+        FlatRateExpenseCalculator.Recalculate(_summary, inferTierFromProvince: false);
+    }
+
+    private void OnRateModeChanged(FlatRateRateMode mode)
+    {
+        if (_summary is null) return;
+        _summary.RateMode = mode;
+        FlatRateExpenseCalculator.Recalculate(_summary, inferTierFromProvince: mode == FlatRateRateMode.TwoTierRegional);
+    }
+
+    private void OnDailyRateChanged(decimal rate)
+    {
+        if (_summary is null) return;
+        _summary.DailyRate = Math.Max(0m, rate);
+        FlatRateExpenseCalculator.Recalculate(_summary, inferTierFromProvince: false);
+    }
+
+    private void OnBorderingRateChanged(decimal rate)
+    {
+        if (_summary is null) return;
+        _summary.BorderingRegionDailyRate = Math.Max(0m, rate);
+        FlatRateExpenseCalculator.Recalculate(_summary, inferTierFromProvince: false);
+    }
+
+    private void RecalculateAll()
+    {
+        if (_summary is null) return;
+        FlatRateExpenseCalculator.Recalculate(_summary, inferTierFromProvince: _summary.RateMode == FlatRateRateMode.TwoTierRegional);
+        Snackbar.Add("Totali ricalcolati.", Severity.Info);
+    }
+
+    private void AddLine()
+    {
+        if (!_canEdit || _summary is null) return;
+        var month = _selectedMonth ?? DateTime.UtcNow.Month;
+        var defaultDate = new DateTime(_summary.Year, month, 1, 12, 0, 0, DateTimeKind.Utc);
+        _summary.Lines.Add(new FlatRateExpenseLine
+        {
+            SummaryId = _summary.Id,
+            Month = month,
+            TripDateUtc = defaultDate,
+            Destination = string.Empty,
+            Province = string.Empty,
+            Days = 1,
+            ZoneTier = FlatRateZoneTier.Standard,
+            DeliveryNoteNumber = string.Empty,
+            IsAiEstimated = false
+        });
+        FlatRateExpenseCalculator.Recalculate(_summary, inferTierFromProvince: false);
+    }
+
+    private void RemoveLine(FlatRateExpenseLine line)
+    {
+        if (!_canEdit || _summary is null) return;
+        _summary.Lines.Remove(line);
+        FlatRateExpenseCalculator.Recalculate(_summary, inferTierFromProvince: false);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!_canEdit || _summary is null)
+        {
+            Snackbar.Add("Permessi insufficienti.", Severity.Error);
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            _summary = await ExpenseService.SaveAsync(_summary);
+            Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Errore salvataggio: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private static string BuildAiTooltip(FlatRateExpenseLine line)
+    {
+        var parts = new List<string> { "Stimato da AI — verifica prima di esportare" };
+        if (!string.IsNullOrWhiteSpace(line.RawRoute)) parts.Add($"Tratta: {line.RawRoute}");
+        if (!string.IsNullOrWhiteSpace(line.AiNotes)) parts.Add($"Note: {line.AiNotes}");
+        return string.Join(" | ", parts);
+    }
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Loc.OnLanguageChanged -= HandleLanguageChanged;
+}
