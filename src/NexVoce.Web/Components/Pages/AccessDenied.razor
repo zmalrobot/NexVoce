@@ -1,0 +1,18 @@
+@page "/access-denied"
+@implements IDisposable
+@inject LocalizationService Loc
+
+<PageTitle>NexVoce — @Loc["Auth.AccessDenied"]</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Small" Class="mt-12 text-center">
+    <MudIcon Icon="@Icons.Material.Outlined.Lock" Size="Size.Large" Color="Color.Error" />
+    <MudText Typo="Typo.h5" Class="mt-4">@Loc["Auth.AccessDenied"]</MudText>
+    <MudText Typo="Typo.body1" Color="Color.Secondary" Class="mt-2">@Loc["Auth.AccessDeniedDesc"]</MudText>
+    <MudButton Href="/" Variant="Variant.Filled" Color="Color.Primary" Class="mt-6">Dashboard</MudButton>
+</MudContainer>
+
+@code {
+    protected override void OnInitialized() => Loc.OnLanguageChanged += HandleLanguageChanged;
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Loc.OnLanguageChanged -= HandleLanguageChanged;
+}

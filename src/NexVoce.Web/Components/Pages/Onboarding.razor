@@ -1,0 +1,566 @@
+@page "/onboarding"
+@attribute [AllowAnonymous]
+@layout EmptyLayout
+@implements IDisposable
+@using Microsoft.EntityFrameworkCore
+@using NexVoce.Infrastructure.Ai
+@using NexVoce.Infrastructure.Security
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject IDynamicDbContextFactory DynamicDbFactory
+@inject IDatabaseConfigStore DbConfigStore
+@inject IDatabaseMigrationService DbMigrationService
+@inject ISystemSettingsService SettingsService
+@inject IAiProviderClient AiClient
+@inject ThemeStateService ThemeState
+@inject LocalizationService Loc
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>NexVoce — @Loc["Onboarding.Title"]</PageTitle>
+
+<MudPaper Class="nexvoce-card pa-4 pa-sm-8" Style="width: 100%; max-width: 820px;">
+    <div class="d-flex align-center justify-space-between flex-wrap gap-2 mb-6">
+        <div class="d-flex align-center gap-3">
+            <img src="images/nexvoce-logo.png" alt="NexVoce" style="width: 44px; height: 44px; object-fit: contain;" />
+            <div>
+                <MudText Typo="Typo.h5">@Loc["Onboarding.Title"]</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary">@Loc["Onboarding.Subtitle"]</MudText>
+            </div>
+        </div>
+        <div class="d-flex align-center gap-1">
+            <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="ToggleLanguage">
+                @(Loc.CurrentLanguage.ToUpperInvariant())
+            </MudButton>
+            <MudIconButton Icon="@(ThemeState.IsDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)"
+                           OnClick="ToggleTheme" />
+        </div>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2 mb-6">
+        @for (var i = 0; i < _stepLabels.Length; i++)
+        {
+            var idx = i;
+            var active = _step == idx;
+            var done = _step > idx;
+            <MudChip T="string"
+                     Color="@(active ? Color.Primary : done ? Color.Success : Color.Default)"
+                     Variant="@(active ? Variant.Filled : Variant.Outlined)"
+                     OnClick="@(() => { if (idx <= _step) _step = idx; })">
+                @(idx + 1). @Loc[_stepLabels[idx]]
+            </MudChip>
+        }
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_errorMessage))
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_errorMessage</MudAlert>
+    }
+
+    @if (_step == 0)
+    {
+        <MudText Typo="Typo.h6" Class="mb-3">1. @Loc["Onboarding.Step0"]</MudText>
+        <MudGrid>
+            <MudItem xs="12">
+                <MudRadioGroup T="DatabaseProviderType" @bind-Value="_dbConfig.Provider">
+                    <MudRadio Value="DatabaseProviderType.Sqlite" Color="Color.Primary">SQLite (Locale, zero configurazione)</MudRadio>
+                    <MudRadio Value="DatabaseProviderType.MySql" Color="Color.Secondary">MySQL (Server dedicato)</MudRadio>
+                </MudRadioGroup>
+            </MudItem>
+
+            @if (_dbConfig.Provider == DatabaseProviderType.Sqlite)
+            {
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_dbConfig.SqlitePath" Label="Percorso File SQLite" Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="Percorso relativo o assoluto su Linux (es. data/nexvoce.db)" />
+                </MudItem>
+            }
+            else
+            {
+                <MudItem xs="12" sm="8">
+                    <MudTextField @bind-Value="_dbConfig.MySqlHost" Label="Host MySQL *" Variant="Variant.Outlined" Margin="Margin.Dense" Placeholder="127.0.0.1 o mysql.local" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudNumericField @bind-Value="_dbConfig.MySqlPort" Label="Porta *" Min="1" Max="65535" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_dbConfig.MySqlDatabase" Label="Nome Database *" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_dbConfig.MySqlUsername" Label="Utente *" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_dbConfig.MySqlPassword" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+            }
+
+            <MudItem xs="12" Class="d-flex align-center gap-3 flex-wrap mt-2">
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Storage" OnClick="TestDbConnectionAsync" Disabled="_testingDb">
+                    @(_testingDb ? "Test in corso..." : "Testa Connessione")
+                </MudButton>
+                @if (_dbTestResult is not null)
+                {
+                    <MudText Typo="Typo.body2" Color="@(_dbTestResult.Success ? Color.Success : Color.Error)">
+                        @_dbTestResult.Message
+                    </MudText>
+                }
+            </MudItem>
+        </MudGrid>
+    }
+    else if (_step == 1)
+    {
+        <MudText Typo="Typo.h6" Class="mb-3">2. @Loc["Onboarding.Step1"]</MudText>
+        <MudGrid>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_adminUsername" Label="Username *" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" RequiredError="@Loc["Common.RequiredField"]" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_adminFullName" Label="Nome e Cognome *" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" RequiredError="@Loc["Common.RequiredField"]" />
+            </MudItem>
+            <MudItem xs="12">
+                <MudTextField @bind-Value="_adminEmail" Label="Email *" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" RequiredError="@Loc["Common.RequiredField"]" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_adminPassword" Label="Password (min. 6 caratteri) *" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" RequiredError="@Loc["Common.RequiredField"]" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_adminConfirmPassword" Label="Conferma Password *" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" RequiredError="@Loc["Common.RequiredField"]" />
+            </MudItem>
+        </MudGrid>
+    }
+    else if (_step == 2)
+    {
+        <MudText Typo="Typo.h6" Class="mb-3">3. @Loc["Onboarding.Step2"]</MudText>
+        <MudGrid>
+            <MudItem xs="12">
+                <MudTextField @bind-Value="_storage.UploadsPath" Label="Cartella Upload (Foto / ZIP / Video)" Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="Percorso relativo o assoluto su Linux" />
+            </MudItem>
+            <MudItem xs="12">
+                <MudTextField @bind-Value="_storage.ProcessingPath" Label="Cartella Elaborazione Temporanea (Frame ffmpeg)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12">
+                <MudTextField @bind-Value="_storage.ExportsPath" Label="Cartella Esportazioni (PDF / XML)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+        </MudGrid>
+    }
+    else if (_step == 3)
+    {
+        <MudText Typo="Typo.h6" Class="mb-3">4. @Loc["Onboarding.Step3"]</MudText>
+        <MudGrid>
+            <MudItem xs="12">
+                <MudRadioGroup T="AiProviderType" @bind-Value="_aiConfig.ProviderType">
+                    <MudRadio Value="AiProviderType.GoogleAi" Color="Color.Primary">Google AI API (Gemini Cloud)</MudRadio>
+                    <MudRadio Value="AiProviderType.StrataLocal" Color="Color.Secondary">Strata Locale (OpenAI-compatible)</MudRadio>
+                </MudRadioGroup>
+            </MudItem>
+
+            @if (_aiConfig.ProviderType == AiProviderType.GoogleAi)
+            {
+                <MudItem xs="12" sm="7">
+                    <MudTextField @bind-Value="_aiConfig.GoogleApiKey" Label="Google AI API Key" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="Cifrata su SQLite tramite ASP.NET Core Data Protection" />
+                </MudItem>
+                <MudItem xs="12" sm="3">
+                    <MudTextField @bind-Value="_aiConfig.GoogleModel" Label="Modello" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="2">
+                    <MudNumericField @bind-Value="_aiConfig.GoogleMaxConcurrency" Label="Paralleli" Min="1" Max="10" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+            }
+            else
+            {
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_aiConfig.StrataEndpoint" Label="Endpoint Strata" Variant="Variant.Outlined" Margin="Margin.Dense" Placeholder="http://localhost:8080/v1" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_aiConfig.StrataApiKey" Label="API Key (opzionale)" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="7">
+                    @if (_discoveredModels.Count > 0)
+                    {
+                        <MudSelect T="string" @bind-Value="_aiConfig.StrataModel" Label="Modello Strata" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            @foreach (var m in _discoveredModels)
+                            {
+                                <MudSelectItem Value="@m">@m</MudSelectItem>
+                            }
+                        </MudSelect>
+                    }
+                    else
+                    {
+                        <MudTextField @bind-Value="_aiConfig.StrataModel" Label="Modello Strata" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    }
+                </MudItem>
+                <MudItem xs="12" sm="2">
+                    <MudNumericField @bind-Value="_aiConfig.StrataMaxConcurrency" Label="Paralleli" Min="1" Max="4" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="3" Class="d-flex align-center">
+                    <MudButton Variant="Variant.Outlined" Color="Color.Secondary" FullWidth="true" OnClick="DiscoverStrataModelsAsync" Disabled="_testingAi">
+                        Rileva Modelli
+                    </MudButton>
+                </MudItem>
+            }
+
+            <MudItem xs="12" Class="d-flex align-center gap-3 mt-2">
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.WifiTethering" OnClick="TestAiConnectionAsync" Disabled="_testingAi">
+                    @(_testingAi ? "Test in corso..." : Loc["Common.TestConnection"])
+                </MudButton>
+                @if (_testResult is not null)
+                {
+                    <MudText Typo="Typo.body2" Color="@(_testResult.Success ? Color.Success : Color.Error)">
+                        @_testResult.Message
+                    </MudText>
+                }
+            </MudItem>
+        </MudGrid>
+    }
+    else if (_step == 4)
+    {
+        <MudText Typo="Typo.h6" Class="mb-3">5. @Loc["Onboarding.Step4"]</MudText>
+        <MudGrid>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_company.CompanyName" Label="Ragione Sociale *" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" RequiredError="@Loc["Common.RequiredField"]" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_company.VatNumber" Label="Partita IVA" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_company.TaxCode" Label="Codice Fiscale" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_company.AddressLine1" Label="Indirizzo" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="4" md="3">
+                <MudTextField @bind-Value="_company.City" Label="Città" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="6" sm="4" md="1">
+                <MudTextField @bind-Value="_company.Province" Label="Prov." Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="6" sm="4" md="2">
+                <MudTextField @bind-Value="_company.PostalCode" Label="CAP" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudTextField @bind-Value="_company.RegimeFiscale" Label="Regime Fiscale (es. RF01)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="5">
+                <MudTextField @bind-Value="_company.Iban" Label="IBAN" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_company.PaymentMethodCode" Label="Cod. Pagamento (MP05)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+        </MudGrid>
+    }
+    else if (_step == 5)
+    {
+        <MudText Typo="Typo.h6" Class="mb-3">6. @Loc["Onboarding.Step5"]</MudText>
+        <MudGrid>
+            <MudItem xs="12" sm="6">
+                <MudSelect T="string" Label="Lingua predefinita" Value="_prefs.DefaultLanguage" ValueChanged="OnLanguageSelected" Variant="Variant.Outlined" Margin="Margin.Dense">
+                    <MudSelectItem Value="@("it")">Italiano (IT)</MudSelectItem>
+                    <MudSelectItem Value="@("en")">English (EN)</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSwitch T="bool" Value="_prefs.DefaultDarkMode" ValueChanged="OnDarkModeSelected" Color="Color.Primary" Label="@(_prefs.DefaultDarkMode ? "Tema Scuro (Dark)" : "Tema Chiaro (Light)")" />
+            </MudItem>
+            <MudItem xs="12">
+                <MudAlert Severity="Severity.Success" Variant="Variant.Outlined">
+                    Tutto pronto! Cliccando su "@Loc["Common.Finish"]" verranno creati l'account Admin, le cartelle di storage, il profilo aziendale e la configurazione AI.
+                </MudAlert>
+            </MudItem>
+        </MudGrid>
+    }
+
+    <div class="d-flex justify-space-between mt-8">
+        <MudButton Variant="Variant.Outlined" Disabled="@(_step == 0 || _saving)" OnClick="PrevStep">
+            @Loc["Common.Back"]
+        </MudButton>
+
+        @if (_step < 5)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="NextStep">
+                @Loc["Common.Next"]
+            </MudButton>
+        }
+        else
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Success" OnClick="CompleteOnboardingAsync" Disabled="_saving">
+                @(_saving ? "Salvataggio..." : Loc["Common.Finish"])
+            </MudButton>
+        }
+    </div>
+</MudPaper>
+
+@code {
+    private static readonly string[] _stepLabels =
+    [
+        "Onboarding.Step0",
+        "Onboarding.Step1",
+        "Onboarding.Step2",
+        "Onboarding.Step3",
+        "Onboarding.Step4",
+        "Onboarding.Step5"
+    ];
+
+    private int _step;
+    private bool _saving;
+    private bool _testingDb;
+    private bool _testingAi;
+    private string? _errorMessage;
+    private DbConnectionTestResult? _dbTestResult;
+    private AiConnectionTestResult? _testResult;
+    private List<string> _discoveredModels = [];
+    private DatabaseConfiguration _dbConfig = new();
+
+    private string _adminUsername = "admin";
+    private string _adminFullName = "Amministratore";
+    private string _adminEmail = "admin@nexvoce.local";
+    private string _adminPassword = string.Empty;
+    private string _adminConfirmPassword = string.Empty;
+
+    private StorageConfig _storage = new();
+    private AiProviderConfig _aiConfig = new();
+    private CompanyProfile _company = new()
+    {
+        CompanyName = string.Empty,
+        Country = "IT",
+        RegimeFiscale = "RF01",
+        PaymentMethodCode = "MP05",
+        PaymentMethodDescription = "Bonifico bancario",
+        DefaultCurrencyCode = "EUR",
+        DefaultVatRate = 22m,
+        DefaultDiscountPercent = 2m
+    };
+    private AppPreferences _prefs = new() { DefaultLanguage = "it", DefaultDarkMode = false };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        _dbConfig = DbConfigStore.GetCurrent();
+        try
+        {
+            if (await SettingsService.IsInitializedAsync())
+            {
+                Navigation.NavigateTo("/", forceLoad: true);
+            }
+        }
+        catch
+        {
+            // DB may not be reachable yet during first setup
+        }
+    }
+
+    private void ToggleLanguage()
+    {
+        Loc.ToggleLanguage();
+        _prefs.DefaultLanguage = Loc.CurrentLanguage;
+    }
+
+    private void ToggleTheme()
+    {
+        ThemeState.ToggleDarkMode();
+        _prefs.DefaultDarkMode = ThemeState.IsDarkMode;
+    }
+
+    private void OnLanguageSelected(string lang)
+    {
+        _prefs.DefaultLanguage = lang;
+        Loc.SetLanguage(lang);
+    }
+
+    private void OnDarkModeSelected(bool dark)
+    {
+        _prefs.DefaultDarkMode = dark;
+        ThemeState.SetDarkMode(dark);
+    }
+
+    private void PrevStep()
+    {
+        _errorMessage = null;
+        if (_step > 0) _step--;
+    }
+
+    private async Task TestDbConnectionAsync()
+    {
+        _testingDb = true;
+        _dbTestResult = null;
+        try
+        {
+            _dbTestResult = await DbMigrationService.TestConnectionAsync(_dbConfig);
+        }
+        finally
+        {
+            _testingDb = false;
+        }
+    }
+
+    private async Task NextStep()
+    {
+        _errorMessage = null;
+        if (_step == 0)
+        {
+            if (_dbConfig.Provider == DatabaseProviderType.MySql &&
+                (string.IsNullOrWhiteSpace(_dbConfig.MySqlHost) || string.IsNullOrWhiteSpace(_dbConfig.MySqlDatabase) || string.IsNullOrWhiteSpace(_dbConfig.MySqlUsername)))
+            {
+                _errorMessage = "Compila Host, Nome Database e Utente per MySQL.";
+                return;
+            }
+            await TestDbConnectionAsync();
+            if (_dbTestResult is null || !_dbTestResult.Success)
+            {
+                _errorMessage = _dbTestResult?.Message ?? "Verifica la connessione al database prima di continuare.";
+                return;
+            }
+        }
+        else if (_step == 1)
+        {
+            if (string.IsNullOrWhiteSpace(_adminUsername) || string.IsNullOrWhiteSpace(_adminFullName) || string.IsNullOrWhiteSpace(_adminEmail))
+            {
+                _errorMessage = "Compila tutti i campi obbligatori dell'account Admin.";
+                return;
+            }
+            if (_adminPassword.Length < 6)
+            {
+                _errorMessage = "La password deve contenere almeno 6 caratteri.";
+                return;
+            }
+            if (_adminPassword != _adminConfirmPassword)
+            {
+                _errorMessage = "Le password non coincidono.";
+                return;
+            }
+        }
+        else if (_step == 4)
+        {
+            if (string.IsNullOrWhiteSpace(_company.CompanyName))
+            {
+                _errorMessage = "Inserisci la Ragione Sociale della tua azienda.";
+                return;
+            }
+        }
+
+        _step++;
+    }
+
+    private async Task DiscoverStrataModelsAsync()
+    {
+        _testingAi = true;
+        _testResult = null;
+        try
+        {
+            _discoveredModels = await AiClient.DiscoverStrataModelsAsync(_aiConfig.StrataEndpoint, _aiConfig.StrataApiKey);
+            if (_discoveredModels.Count > 0 && string.IsNullOrWhiteSpace(_aiConfig.StrataModel))
+                _aiConfig.StrataModel = _discoveredModels[0];
+            _testResult = new AiConnectionTestResult(true, $"Rilevati {_discoveredModels.Count} modelli su Strata.", _discoveredModels);
+        }
+        catch (Exception ex)
+        {
+            _testResult = new AiConnectionTestResult(false, $"Auto-discovery fallita: {ex.Message}");
+        }
+        finally
+        {
+            _testingAi = false;
+        }
+    }
+
+    private async Task TestAiConnectionAsync()
+    {
+        _testingAi = true;
+        _testResult = null;
+        try
+        {
+            _testResult = await AiClient.TestConnectionAsync(_aiConfig);
+            if (_testResult.AvailableModels is { Count: > 0 } models && _aiConfig.ProviderType == AiProviderType.StrataLocal)
+            {
+                _discoveredModels = models;
+                if (string.IsNullOrWhiteSpace(_aiConfig.StrataModel))
+                    _aiConfig.StrataModel = models[0];
+            }
+        }
+        finally
+        {
+            _testingAi = false;
+        }
+    }
+
+    private async Task CompleteOnboardingAsync()
+    {
+        _saving = true;
+        _errorMessage = null;
+        var previousDbConfig = DbConfigStore.GetCurrent();
+        var configSwitched = false;
+        try
+        {
+            var connTest = await DbMigrationService.TestConnectionAsync(_dbConfig);
+            if (!connTest.Success)
+            {
+                _errorMessage = connTest.Message;
+                return;
+            }
+
+            // Initialize schema and seed Admin/Company on target DB BEFORE switching active dbconfig.json
+            await using (var targetDb = DynamicDbFactory.CreateForConfig(_dbConfig))
+            {
+                await DatabaseSeeder.EnsureDatabaseAndDefaultsAsync(targetDb);
+
+                var alreadyInitialized = await targetDb.SystemSettings.AsNoTracking()
+                    .AnyAsync(s => s.Key == "System.Initialized" && s.Value == "true")
+                    && await targetDb.Users.AsNoTracking().AnyAsync(u => u.Role == UserRole.Admin && u.IsActive);
+
+                if (alreadyInitialized)
+                {
+                    DbConfigStore.Save(_dbConfig);
+                    Navigation.NavigateTo("/login", forceLoad: true);
+                    return;
+                }
+
+                if (!await targetDb.Users.AnyAsync(u => u.Username == _adminUsername.Trim()))
+                {
+                    targetDb.Users.Add(new AppUser
+                    {
+                        Username = _adminUsername.Trim(),
+                        FullName = _adminFullName.Trim(),
+                        Email = _adminEmail.Trim(),
+                        PasswordHash = PasswordHasher.Hash(_adminPassword),
+                        Role = UserRole.Admin,
+                        IsActive = true,
+                        PreferredLanguage = _prefs.DefaultLanguage,
+                        PreferredDarkMode = _prefs.DefaultDarkMode,
+                        CreatedAtUtc = DateTime.UtcNow
+                    });
+                }
+
+                if (!await targetDb.CompanyProfiles.AnyAsync())
+                {
+                    _company.UpdatedAtUtc = DateTime.UtcNow;
+                    targetDb.CompanyProfiles.Add(_company);
+                }
+
+                await targetDb.SaveChangesAsync();
+            }
+
+            DbConfigStore.Save(_dbConfig);
+            configSwitched = true;
+
+            await SettingsService.SaveStorageConfigAsync(_storage);
+            await SettingsService.SaveAiConfigAsync(_aiConfig);
+            await SettingsService.SaveAppPreferencesAsync(_prefs);
+            await SettingsService.MarkInitializedAsync();
+
+            Snackbar.Add("Configurazione completata! Effettua l'accesso.", Severity.Success);
+            Navigation.NavigateTo("/login", forceLoad: true);
+        }
+        catch (Exception ex)
+        {
+            if (configSwitched)
+            {
+                try { DbConfigStore.Save(previousDbConfig); } catch { /* ignore rollback error */ }
+            }
+            _errorMessage = $"Errore durante il salvataggio: {ex.Message}";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Loc.OnLanguageChanged -= HandleLanguageChanged;
+}

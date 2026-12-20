@@ -1,0 +1,371 @@
+﻿@page "/"
+@attribute [Authorize]
+@implements IDisposable
+@using Microsoft.EntityFrameworkCore
+@using NexVoce.Infrastructure.Ai
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject AiJobNotifier JobNotifier
+@inject LocalizationService Loc
+
+<PageTitle>NexVoce — @Loc["Dash.Title"]</PageTitle>
+
+<MudText Typo="Typo.h5" Class="mb-5">@Loc["Dash.Title"]</MudText>
+
+@if (_loading)
+{
+    <MudGrid Class="mb-5">
+        @for (var i = 0; i < 4; i++)
+        {
+            <MudItem xs="12" sm="6" md="3">
+                <MudPaper Class="nexvoce-kpi-card">
+                    <MudSkeleton SkeletonType="SkeletonType.Text" Width="60%" />
+                    <MudSkeleton SkeletonType="SkeletonType.Text" Height="38px" Width="80%" Class="mt-2" />
+                </MudPaper>
+            </MudItem>
+        }
+    </MudGrid>
+    <MudPaper Class="nexvoce-card pa-6 mb-5">
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="96px" />
+    </MudPaper>
+    <MudPaper Class="nexvoce-card pa-6">
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="180px" />
+    </MudPaper>
+}
+else
+{
+    <!-- 4 KPI Cards -->
+    <MudGrid Class="mb-5">
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Class="nexvoce-kpi-card">
+                <div class="d-flex justify-space-between align-center">
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">@Loc["Dash.TotalRevenue"]</MudText>
+                    <MudIcon Icon="@Icons.Material.Outlined.TrendingUp" Color="Color.Success" Size="Size.Small" />
+                </div>
+                <div class="d-flex align-baseline gap-2 mt-2">
+                    <MudText Typo="Typo.h5">@DateTimeDisplayHelper.FormatCurrency(_totalRevenue)</MudText>
+                    @if (_monthGrowthPercent.HasValue)
+                    {
+                        <MudText Typo="Typo.caption" Color="@(_monthGrowthPercent >= 0 ? Color.Success : Color.Error)" Style="font-weight: 600;">
+                            @(_monthGrowthPercent >= 0 ? "+" : "")@_monthGrowthPercent.Value.ToString("0.#")%
+                        </MudText>
+                    }
+                </div>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Class="nexvoce-kpi-card">
+                <div class="d-flex justify-space-between align-center">
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">@Loc["Dash.DraftInvoices"]</MudText>
+                    <MudIcon Icon="@Icons.Material.Outlined.Description" Color="Color.Default" Size="Size.Small" />
+                </div>
+                <MudText Typo="Typo.h5" Class="mt-2">@_draftCount</MudText>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Class="nexvoce-kpi-card">
+                <div class="d-flex justify-space-between align-center">
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">@Loc["Dash.ProcessingAi"]</MudText>
+                    <MudIcon Icon="@Icons.Material.Outlined.Sync" Color="Color.Primary" Size="Size.Small" />
+                </div>
+                <MudText Typo="Typo.h5" Class="mt-2">@_processingCount</MudText>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Class="nexvoce-kpi-card">
+                <div class="d-flex justify-space-between align-center">
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">@Loc["Dash.Completed"]</MudText>
+                    <MudIcon Icon="@Icons.Material.Outlined.CheckCircle" Color="Color.Success" Size="Size.Small" />
+                </div>
+                <MudText Typo="Typo.h5" Class="mt-2">@_completedCount</MudText>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+
+    <!-- AI Pipeline Card -->
+    <MudPaper Class="nexvoce-card pa-5 mb-5">
+        <div class="d-flex justify-space-between align-center mb-3 flex-wrap gap-2">
+            <MudText Typo="Typo.subtitle1">@Loc["Dash.AiPipeline"]</MudText>
+            @if (_latestJob is not null)
+            {
+                <span class="nexvoce-status-pill @GetJobPillClass(_latestJob.Status)">
+                    ● @_latestJob.Status
+                </span>
+            }
+        </div>
+
+        @if (_latestJob is null)
+        {
+            <div class="d-flex justify-space-between align-center flex-wrap gap-3">
+                <MudText Typo="Typo.body2" Color="Color.Secondary">@Loc["Dash.NoActiveJobs"]</MudText>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AutoAwesome" Href="/ai-processing">
+                    @Loc["Ai.StartProcessing"]
+                </MudButton>
+            </div>
+        }
+        else
+        {
+            var pct = _latestJob.TotalItems > 0 ? (double)_latestJob.ProcessedItems / _latestJob.TotalItems * 100.0 : 0.0;
+            <div class="d-flex align-center gap-4 flex-wrap">
+                @if (!string.IsNullOrWhiteSpace(_latestJob.ThumbnailPath))
+                {
+                    <img src="/api/files/job-thumb/@_latestJob.Id" alt="Job preview" style="width: 86px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--mud-palette-lines-default);" />
+                }
+                <div style="flex: 1; min-width: 240px;">
+                    <MudText Typo="Typo.subtitle2">
+                        Job #@_latestJob.JobCode — Fattura @_latestJob.TargetInvoiceNumber (@(_latestJob.Client?.Name ?? "-"))
+                    </MudText>
+                    <div class="d-flex align-center gap-3 my-2">
+                        <MudProgressLinear Value="@pct" Color="Color.Primary" Rounded="true" Size="Size.Medium" Style="flex: 1;" />
+                        <MudText Typo="Typo.caption" Style="font-weight: 600; min-width: 36px;">@pct.ToString("0")%</MudText>
+                    </div>
+                    <div class="d-flex justify-space-between flex-wrap gap-2">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            Pagine/Frame @_latestJob.ProcessedItems/@_latestJob.TotalItems elaborati (ffmpeg / AI)
+                        </MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            @_latestJob.ProviderType · @_latestJob.ModelName
+                        </MudText>
+                    </div>
+                </div>
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.MonitorHeart" Href="/ai-processing">
+                    @Loc["Common.Monitor"]
+                </MudButton>
+            </div>
+        }
+    </MudPaper>
+
+    <!-- Recent Invoices Table -->
+    <MudPaper Class="nexvoce-card pa-5 mb-5">
+        <div class="d-flex justify-space-between align-center mb-3">
+            <MudText Typo="Typo.subtitle1">@Loc["Dash.RecentInvoices"]</MudText>
+            <MudButton Variant="Variant.Text" Size="Size.Small" Href="/invoices">Vedi tutte</MudButton>
+        </div>
+
+        <MudTable Items="_recentInvoices" Hover="true" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm" HorizontalScrollbar="true">
+            <HeaderContent>
+                <MudTh>@Loc["Invoice.Number"]</MudTh>
+                <MudTh>@Loc["Invoice.Client"]</MudTh>
+                <MudTh>@Loc["Invoice.Date"]</MudTh>
+                <MudTh>@Loc["Invoice.Amount"]</MudTh>
+                <MudTh>@Loc["Common.Status"]</MudTh>
+                <MudTh>@Loc["Common.Actions"]</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                @{ var isProcessing = context.Status == InvoiceStatus.Processing; }
+                <MudTd DataLabel="@Loc["Invoice.Number"]">
+                    @if (isProcessing)
+                    {
+                        <MudTooltip Text="Elaborazione AI in corso: dettaglio temporaneamente bloccato">
+                            <MudText Typo="Typo.body2" Color="Color.Secondary" Style="font-weight: 600;">@context.InvoiceNumber</MudText>
+                        </MudTooltip>
+                    }
+                    else
+                    {
+                        <MudLink Href="@($"/invoices/{context.Id}")" Style="font-weight: 600;">@context.InvoiceNumber</MudLink>
+                    }
+                </MudTd>
+                <MudTd DataLabel="@Loc["Invoice.Client"]">@(context.Client?.Name ?? "-")</MudTd>
+                <MudTd DataLabel="@Loc["Invoice.Date"]">@DateTimeDisplayHelper.FormatClientDate(context.IssueDateUtc, context.Client?.TimeZoneId)</MudTd>
+                <MudTd DataLabel="@Loc["Invoice.Amount"]"><b>@DateTimeDisplayHelper.FormatCurrency(context.TotalAmount, context.CurrencyCode)</b></MudTd>
+                <MudTd DataLabel="@Loc["Common.Status"]">@RenderStatusBadge(context)</MudTd>
+                <MudTd DataLabel="@Loc["Common.Actions"]">
+                    <div class="nexvoce-table-actions">
+                        <MudTooltip Text="Scarica PDF">
+                            <MudIconButton Icon="@Icons.Material.Outlined.PictureAsPdf" Color="Color.Primary" Size="Size.Small" Disabled="isProcessing" Href="@(isProcessing ? null : $"/api/invoices/{context.Id}/pdf")" Target="_blank" />
+                        </MudTooltip>
+                        <MudTooltip Text="Scarica XML FatturaPA">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Code" Color="Color.Secondary" Size="Size.Small" Disabled="isProcessing" Href="@(isProcessing ? null : $"/api/invoices/{context.Id}/xml")" Target="_blank" />
+                        </MudTooltip>
+                    </div>
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <MudText Class="pa-4" Color="Color.Secondary">@Loc["Common.NoData"]</MudText>
+            </NoRecordsContent>
+        </MudTable>
+    </MudPaper>
+
+    <!-- Bottom 2-Column Charts -->
+    <MudGrid>
+        <MudItem xs="12" md="5">
+            <MudPaper Class="nexvoce-card pa-5" Style="height: 100%;">
+                <MudText Typo="Typo.subtitle1" Class="mb-3">@Loc["Dash.InvoiceStatuses"]</MudText>
+                @if (_draftCount + _processingCount + _completedCount > 0)
+                {
+                    <div class="nexvoce-chart-wrap d-flex justify-center">
+                        <MudChart T="double"
+                                  ChartType="ChartType.Donut"
+                                  ChartSeries="@_statusChartSeries"
+                                  ChartLabels="@_statusChartLabels"
+                                  Width="220px"
+                                  Height="220px" />
+                    </div>
+                }
+                else
+                {
+                    <MudText Color="Color.Secondary" Class="py-8 text-center">@Loc["Common.NoData"]</MudText>
+                }
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" md="7">
+            <MudPaper Class="nexvoce-card pa-5" Style="height: 100%;">
+                <MudText Typo="Typo.subtitle1" Class="mb-3">@Loc["Dash.MonthlyRevenue"] (@DateTime.UtcNow.Year)</MudText>
+                <div class="nexvoce-chart-wrap">
+                    <MudChart T="double"
+                              ChartType="ChartType.Bar"
+                              ChartSeries="@_monthlySeries"
+                              ChartLabels="@_monthLabels"
+                              Width="100%"
+                              Height="240px" />
+                </div>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+}
+
+@code {
+    private bool _loading = true;
+    private decimal _totalRevenue;
+    private decimal? _monthGrowthPercent;
+    private int _draftCount;
+    private int _processingCount;
+    private int _completedCount;
+
+    private AiProcessingJob? _latestJob;
+    private List<Invoice> _recentInvoices = [];
+
+    private List<ChartSeries<double>> _statusChartSeries = [];
+    private string[] _statusChartLabels = ["Bozza", "In Elaborazione", "Completata"];
+    private string[] _monthLabels = ["Gen", "Feb", "Mar", "Apr", "Mag", "Giu", "Lug", "Ago", "Set", "Ott", "Nov", "Dic"];
+    private List<ChartSeries<double>> _monthlySeries = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        JobNotifier.OnJobUpdated += HandleJobUpdated;
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        await LoadDashboardAsync();
+    }
+
+    private async Task LoadDashboardAsync()
+    {
+        _loading = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var allInvoices = await db.Invoices.AsNoTracking()
+                .Include(i => i.Client)
+                .OrderByDescending(i => i.IssueDateUtc)
+                .ThenByDescending(i => i.Id)
+                .ToListAsync();
+
+            _totalRevenue = allInvoices.Sum(i => i.TotalAmount);
+            _draftCount = allInvoices.Count(i => i.Status == InvoiceStatus.Draft);
+            _processingCount = allInvoices.Count(i => i.Status == InvoiceStatus.Processing);
+            _completedCount = allInvoices.Count(i => i.Status == InvoiceStatus.Completed);
+
+            var now = DateTime.UtcNow;
+            var thisMonth = allInvoices.Where(i => i.IssueDateUtc.Year == now.Year && i.IssueDateUtc.Month == now.Month).Sum(i => i.TotalAmount);
+            var prev = now.AddMonths(-1);
+            var prevMonth = allInvoices.Where(i => i.IssueDateUtc.Year == prev.Year && i.IssueDateUtc.Month == prev.Month).Sum(i => i.TotalAmount);
+            _monthGrowthPercent = prevMonth > 0 ? Math.Round((thisMonth - prevMonth) / prevMonth * 100m, 1) : null;
+
+            _recentInvoices = allInvoices.Take(6).ToList();
+
+            RefreshLocalizedChartLabels();
+            _statusChartSeries =
+            [
+                new ChartSeries<double>
+                {
+                    Name = Loc["Dash.InvoiceStatuses"],
+                    Data = new double[] { _draftCount, _processingCount, _completedCount }
+                }
+            ];
+
+            var monthlyTotals = new double[12];
+            foreach (var inv in allInvoices)
+            {
+                var localIssue = DateTimeDisplayHelper.ConvertUtcToClientTime(inv.IssueDateUtc, inv.Client?.TimeZoneId);
+                if (localIssue.Year == now.Year)
+                {
+                    monthlyTotals[localIssue.Month - 1] += (double)inv.TotalAmount;
+                }
+            }
+            _monthlySeries =
+            [
+                new ChartSeries<double>
+                {
+                    Name = Loc["Dash.MonthlyRevenue"],
+                    Data = monthlyTotals
+                }
+            ];
+
+            _latestJob = await db.AiJobs.AsNoTracking()
+                .Include(j => j.Client)
+                .OrderByDescending(j => j.Status == AiJobStatus.Processing || j.Status == AiJobStatus.Pending)
+                .ThenByDescending(j => j.CreatedAtUtc)
+                .FirstOrDefaultAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private RenderFragment RenderStatusBadge(Invoice inv) => __builder =>
+    {
+        var (css, label) = inv.Status switch
+        {
+            InvoiceStatus.Draft when inv.IsAiProcessed => ("nexvoce-pill-draft-ai", Loc["Status.DraftAi"]),
+            InvoiceStatus.Draft => ("nexvoce-pill-draft", Loc["Status.Draft"]),
+            InvoiceStatus.Processing => ("nexvoce-pill-processing", Loc["Status.Processing"]),
+            InvoiceStatus.Completed => ("nexvoce-pill-completed", Loc["Status.Completed"]),
+            _ => ("nexvoce-pill-draft", inv.Status.ToString())
+        };
+        <span class="nexvoce-status-pill @css">@label</span>
+    };
+
+    private static string GetJobPillClass(AiJobStatus status) => status switch
+    {
+        AiJobStatus.Completed => "nexvoce-pill-completed",
+        AiJobStatus.Processing or AiJobStatus.ExtractingFrames or AiJobStatus.Pending => "nexvoce-pill-processing",
+        AiJobStatus.Failed or AiJobStatus.CompletedWithErrors => "nexvoce-pill-failed",
+        _ => "nexvoce-pill-draft"
+    };
+
+    private void HandleJobUpdated(int jobId)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            await LoadDashboardAsync();
+            StateHasChanged();
+        });
+    }
+
+    private void RefreshLocalizedChartLabels()
+    {
+        _statusChartLabels = [Loc["Status.Draft"], Loc["Status.Processing"], Loc["Status.Completed"]];
+        _monthLabels = Loc.CurrentLanguage == "en"
+            ? ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+            : ["Gen", "Feb", "Mar", "Apr", "Mag", "Giu", "Lug", "Ago", "Set", "Ott", "Nov", "Dic"];
+        if (_statusChartSeries.Count > 0)
+            _statusChartSeries[0].Name = Loc["Dash.InvoiceStatuses"];
+        if (_monthlySeries.Count > 0)
+            _monthlySeries[0].Name = Loc["Dash.MonthlyRevenue"];
+    }
+
+    private void HandleLanguageChanged()
+    {
+        RefreshLocalizedChartLabels();
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        JobNotifier.OnJobUpdated -= HandleJobUpdated;
+        Loc.OnLanguageChanged -= HandleLanguageChanged;
+    }
+}

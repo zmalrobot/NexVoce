@@ -1,0 +1,167 @@
+@page "/products"
+@attribute [Authorize]
+@implements IDisposable
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject LocalizationService Loc
+@inject ISnackbar Snackbar
+
+<PageTitle>NexVoce — @Loc["Nav.Products"]</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <MudText Typo="Typo.h5">@Loc["Nav.Products"]</MudText>
+    <AuthorizeView Roles="Admin,Editor">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="NewProduct">
+            Nuovo Prodotto / Servizio
+        </MudButton>
+    </AuthorizeView>
+</div>
+
+@if (_editing is not null)
+{
+    <MudPaper Class="nexvoce-card pa-6 mb-4">
+        <MudGrid>
+            <MudItem xs="12" sm="4">
+                <MudTextField @bind-Value="_editing.Name" Label="Nome (es. Km, Forfait) *" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_editing.Family" Label="Famiglia (es. Trasporti)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="6" sm="2">
+                <MudTextField @bind-Value="_editing.Unit" Label="Unità" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="6" sm="3">
+                <MudNumericField @bind-Value="_editing.BasePrice" Label="Prezzo Base (€)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12">
+                <MudTextField @bind-Value="_editing.DescriptionTemplate" Label="Template Descrizione" Lines="3" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" Class="d-flex gap-2">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync">@Loc["Common.Save"]</MudButton>
+                <MudButton Variant="Variant.Outlined" OnClick="@(() => _editing = null)">@Loc["Common.Cancel"]</MudButton>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+}
+
+@if (_loading)
+{
+    <MudPaper Class="nexvoce-card pa-6">
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" Class="mb-3" />
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" Class="mb-3" />
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" />
+    </MudPaper>
+}
+else
+{
+    <MudPaper Class="nexvoce-card pa-4">
+        <MudTable Items="_products" Hover="true" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm" HorizontalScrollbar="true">
+            <HeaderContent>
+                <MudTh>Nome</MudTh>
+                <MudTh>Famiglia</MudTh>
+                <MudTh>Unità</MudTh>
+                <MudTh>Prezzo Base</MudTh>
+                <MudTh>@Loc["Common.Actions"]</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Nome"><b>@context.Name</b></MudTd>
+                <MudTd DataLabel="Famiglia">@context.Family</MudTd>
+                <MudTd DataLabel="Unità">@context.Unit</MudTd>
+                <MudTd DataLabel="Prezzo Base">@DateTimeDisplayHelper.FormatCurrency(context.BasePrice)</MudTd>
+                <MudTd DataLabel="@Loc["Common.Actions"]">
+                    <AuthorizeView Roles="Admin,Editor" Context="auth">
+                        <div class="nexvoce-table-actions">
+                            <MudTooltip Text="@Loc["Common.Edit"]">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" OnClick="@(() => EditProduct(context))" />
+                            </MudTooltip>
+                            <MudTooltip Text="@Loc["Common.Delete"]">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => DeleteAsync(context))" />
+                            </MudTooltip>
+                        </div>
+                    </AuthorizeView>
+                </MudTd>
+            </RowTemplate>
+        </MudTable>
+    </MudPaper>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private bool _loading = true;
+    private List<ProductService> _products = [];
+    private ProductService? _editing;
+
+    private async Task<bool> CanEditAsync()
+    {
+        if (AuthStateTask is null) return false;
+        var auth = await AuthStateTask;
+        return auth.User.IsInRole("Admin") || auth.User.IsInRole("Editor");
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _products = await db.Products.AsNoTracking().OrderBy(p => p.Name).ToListAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void NewProduct() => _editing = new ProductService { Family = "Trasporti", Unit = "Km", IsActive = true };
+
+    private void EditProduct(ProductService p) => _editing = new ProductService
+    {
+        Id = p.Id, Name = p.Name, Family = p.Family, Unit = p.Unit,
+        BasePrice = p.BasePrice, DescriptionTemplate = p.DescriptionTemplate,
+        IsActive = p.IsActive, CreatedAtUtc = p.CreatedAtUtc
+    };
+
+    private async Task SaveAsync()
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        if (_editing is null || string.IsNullOrWhiteSpace(_editing.Name)) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (_editing.Id == 0) db.Products.Add(_editing);
+        else db.Products.Update(_editing);
+        await db.SaveChangesAsync();
+        _editing = null;
+        Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(ProductService p)
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var entity = await db.Products.FirstOrDefaultAsync(x => x.Id == p.Id);
+        if (entity is null) return;
+        db.Products.Remove(entity);
+        await db.SaveChangesAsync();
+        Snackbar.Add(Loc["Common.DeletedSuccess"], Severity.Success);
+        await LoadAsync();
+    }
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Loc.OnLanguageChanged -= HandleLanguageChanged;
+}

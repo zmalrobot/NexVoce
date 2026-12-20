@@ -1,0 +1,811 @@
+@page "/settings"
+@attribute [Authorize(Roles = "Admin")]
+@implements IDisposable
+@using Microsoft.EntityFrameworkCore
+@using NexVoce.Infrastructure.Ai
+@using NexVoce.Infrastructure.Security
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject IDatabaseConfigStore DbConfigStore
+@inject IDatabaseMigrationService DbMigrationService
+@inject ISystemSettingsService SettingsService
+@inject IEmailSenderService EmailSender
+@inject IAiProviderClient AiClient
+@inject ThemeStateService ThemeState
+@inject LocalizationService Loc
+@inject ISnackbar Snackbar
+
+<PageTitle>NexVoce — @Loc["Nav.Settings"]</PageTitle>
+
+<MudText Typo="Typo.h5" Class="mb-4">@Loc["Nav.Settings"]</MudText>
+
+@if (_loading)
+{
+    <MudPaper Class="nexvoce-card pa-6">
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" Class="mb-4" />
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="220px" />
+    </MudPaper>
+}
+else
+{
+    <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pa-4 pa-sm-6 nexvoce-card mt-3">
+        <MudTabPanel Text="Provider AI" Icon="@Icons.Material.Outlined.AutoAwesome">
+            <MudGrid>
+                <MudItem xs="12">
+                    <MudRadioGroup T="AiProviderType" @bind-Value="_aiConfig.ProviderType">
+                        <MudRadio Value="AiProviderType.GoogleAi" Color="Color.Primary">Google AI API (Gemini)</MudRadio>
+                        <MudRadio Value="AiProviderType.StrataLocal" Color="Color.Secondary">Strata Locale (OpenAI-compatible)</MudRadio>
+                    </MudRadioGroup>
+                </MudItem>
+
+                <MudItem xs="12" sm="5">
+                    <MudTextField @bind-Value="_aiConfig.GoogleApiKey" Label="Google AI API Key" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_aiConfig.GoogleModel" Label="Modello Google AI" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="3">
+                    <MudNumericField @bind-Value="_aiConfig.GoogleMaxConcurrency" Label="Concorrenza Google" Min="1" Max="10" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+
+                <MudItem xs="12"><MudDivider Class="my-2" /></MudItem>
+
+                <MudItem xs="12" sm="5">
+                    <MudTextField @bind-Value="_aiConfig.StrataEndpoint" Label="Endpoint Strata" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_aiConfig.StrataApiKey" Label="Strata API Key (opzionale)" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="3">
+                    <MudNumericField @bind-Value="_aiConfig.StrataMaxConcurrency" Label="Concorrenza Strata" Min="1" Max="4" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="8">
+                    @if (_strataModels.Count > 0)
+                    {
+                        <MudSelect T="string" @bind-Value="_aiConfig.StrataModel" Label="Modello Strata" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            @foreach (var m in _strataModels)
+                            {
+                                <MudSelectItem Value="@m">@m</MudSelectItem>
+                            }
+                        </MudSelect>
+                    }
+                    else
+                    {
+                        <MudTextField @bind-Value="_aiConfig.StrataModel" Label="Modello Strata" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    }
+                </MudItem>
+                <MudItem xs="12" sm="4" Class="d-flex align-center">
+                    <MudButton Variant="Variant.Outlined" Color="Color.Secondary" FullWidth="true" OnClick="DiscoverStrataModelsAsync" Disabled="_testingAi">
+                        Auto-Discovery Modelli Strata
+                    </MudButton>
+                </MudItem>
+
+                <MudItem xs="12"><MudDivider Class="my-2" /></MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudNumericField @bind-Value="_aiConfig.VideoFps" Label="Video FPS (ffmpeg)" Min="0.2" Max="5.0" Step="0.2" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudNumericField @bind-Value="_aiConfig.VideoSceneThreshold" Label="Soglia Scene-Change (0.05-0.9)" Min="0.05" Max="0.9" Step="0.05" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudNumericField @bind-Value="_aiConfig.VideoMaxFrames" Label="Max Frame estratti per video" Min="5" Max="300" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_aiConfig.CustomExtractionPrompt" Label="Prompt di Estrazione Agenda" Lines="6" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+
+                <MudItem xs="12" Class="d-flex align-center gap-3 flex-wrap">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAiConfigAsync">@Loc["Common.Save"]</MudButton>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Secondary" OnClick="TestAiAsync" Disabled="_testingAi">@Loc["Common.TestConnection"]</MudButton>
+                    @if (_testResult is not null)
+                    {
+                        <MudText Typo="Typo.body2" Color="@(_testResult.Success ? Color.Success : Color.Error)">@_testResult.Message</MudText>
+                    }
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+
+        <MudTabPanel Text="Utenti & Ruoli" Icon="@Icons.Material.Outlined.ManageAccounts">
+            <div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+                <MudText Typo="Typo.subtitle1">Gestione Utenti RBAC (Admin / Editor / Viewer)</MudText>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd" OnClick="NewUser">
+                    Nuovo Utente
+                </MudButton>
+            </div>
+
+            @if (_editingUser is not null)
+            {
+                <MudPaper Class="pa-4 mb-4" Outlined="true">
+                    <MudGrid>
+                        <MudItem xs="12" sm="4">
+                            <MudTextField @bind-Value="_editingUser.Username" Label="Username *" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(_editingUser.Id > 0)" />
+                        </MudItem>
+                        <MudItem xs="12" sm="4">
+                            <MudTextField @bind-Value="_editingUser.FullName" Label="Nome Completo *" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="12" sm="4">
+                            <MudTextField @bind-Value="_editingUser.Email" Label="Email *" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="12" sm="4">
+                            <MudSelect T="UserRole" @bind-Value="_editingUser.Role" Label="Ruolo" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                <MudSelectItem Value="UserRole.Admin">Admin</MudSelectItem>
+                                <MudSelectItem Value="UserRole.Editor">Editor</MudSelectItem>
+                                <MudSelectItem Value="UserRole.Viewer">Viewer</MudSelectItem>
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" sm="4">
+                            <MudTextField @bind-Value="_userPasswordInput" Label="@(_editingUser.Id > 0 ? "Nuova Password (opzionale)" : "Password *")" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="12" sm="4" Class="d-flex align-center">
+                            <MudSwitch T="bool" @bind-Value="_editingUser.IsActive" Color="Color.Success" Label="Utente Attivo" />
+                        </MudItem>
+                        <MudItem xs="12" Class="d-flex gap-2">
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveUserAsync">@Loc["Common.Save"]</MudButton>
+                            <MudButton Variant="Variant.Outlined" OnClick="@(() => _editingUser = null)">@Loc["Common.Cancel"]</MudButton>
+                        </MudItem>
+                    </MudGrid>
+                </MudPaper>
+            }
+
+            <MudTable Items="_users" Hover="true" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm" HorizontalScrollbar="true">
+                <HeaderContent>
+                    <MudTh>Username</MudTh>
+                    <MudTh>Nome</MudTh>
+                    <MudTh>Email</MudTh>
+                    <MudTh>Ruolo</MudTh>
+                    <MudTh>@Loc["Common.Status"]</MudTh>
+                    <MudTh>@Loc["Common.Actions"]</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="Username">@context.Username</MudTd>
+                    <MudTd DataLabel="Nome">@context.FullName</MudTd>
+                    <MudTd DataLabel="Email">@context.Email</MudTd>
+                    <MudTd DataLabel="Ruolo"><MudChip T="string" Size="Size.Small" Color="@(context.Role == UserRole.Admin ? Color.Primary : context.Role == UserRole.Editor ? Color.Info : Color.Default)">@context.Role</MudChip></MudTd>
+                    <MudTd DataLabel="@Loc["Common.Status"]">@(context.IsActive ? Loc["Common.Active"] : Loc["Common.Inactive"])</MudTd>
+                    <MudTd DataLabel="@Loc["Common.Actions"]">
+                        <div class="nexvoce-table-actions">
+                            <MudTooltip Text="@Loc["Common.Edit"]">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" OnClick="@(() => EditUser(context))" />
+                            </MudTooltip>
+                        </div>
+                    </MudTd>
+                </RowTemplate>
+            </MudTable>
+        </MudTabPanel>
+
+        <MudTabPanel Text="Valute" Icon="@Icons.Material.Outlined.CurrencyExchange">
+            <div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+                <MudText Typo="Typo.subtitle1">Gestione Valute</MudText>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="NewCurrency">
+                    Nuova Valuta
+                </MudButton>
+            </div>
+
+            @if (_editingCurrency is not null)
+            {
+                <MudPaper Class="pa-4 mb-4" Outlined="true">
+                    <MudGrid>
+                        <MudItem xs="6" sm="2">
+                            <MudTextField @bind-Value="_editingCurrency.Code" Label="ISO (es. EUR)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="6" sm="2">
+                            <MudTextField @bind-Value="_editingCurrency.Symbol" Label="Simbolo" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="12" sm="3">
+                            <MudTextField @bind-Value="_editingCurrency.Name" Label="Nome" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="6" sm="3" md="1">
+                            <MudTextField @bind-Value="_editingCurrency.DecimalSeparator" Label="Dec." Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="6" sm="3" md="1">
+                            <MudTextField @bind-Value="_editingCurrency.ThousandsSeparator" Label="Mig." Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="12" sm="6" md="3" Class="d-flex align-center gap-2 flex-wrap">
+                            <MudSwitch T="bool" @bind-Value="_editingCurrency.IsDefault" Color="Color.Primary" Label="Default" />
+                            <MudSwitch T="bool" @bind-Value="_editingCurrency.IsActive" Color="Color.Success" Label="Attiva" />
+                        </MudItem>
+                        <MudItem xs="12" Class="d-flex gap-2">
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveCurrencyAsync">@Loc["Common.Save"]</MudButton>
+                            <MudButton Variant="Variant.Outlined" OnClick="@(() => _editingCurrency = null)">@Loc["Common.Cancel"]</MudButton>
+                        </MudItem>
+                    </MudGrid>
+                </MudPaper>
+            }
+
+            <MudTable Items="_currencies" Hover="true" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm" HorizontalScrollbar="true">
+                <HeaderContent>
+                    <MudTh>Codice</MudTh>
+                    <MudTh>Simbolo</MudTh>
+                    <MudTh>Nome</MudTh>
+                    <MudTh>Formato</MudTh>
+                    <MudTh>Predefinita</MudTh>
+                    <MudTh>@Loc["Common.Actions"]</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="Codice"><b>@context.Code</b></MudTd>
+                    <MudTd DataLabel="Simbolo">@context.Symbol</MudTd>
+                    <MudTd DataLabel="Nome">@context.Name</MudTd>
+                    <MudTd DataLabel="Formato">1@(context.ThousandsSeparator)234@(context.DecimalSeparator)56</MudTd>
+                    <MudTd DataLabel="Predefinita">@(context.IsDefault ? "✓" : "")</MudTd>
+                    <MudTd DataLabel="@Loc["Common.Actions"]">
+                        <div class="nexvoce-table-actions">
+                            <MudTooltip Text="@Loc["Common.Edit"]">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" OnClick="@(() => EditCurrency(context))" />
+                            </MudTooltip>
+                        </div>
+                    </MudTd>
+                </RowTemplate>
+            </MudTable>
+        </MudTabPanel>
+
+        <MudTabPanel Text="Storage" Icon="@Icons.Material.Outlined.Folder">
+            <MudGrid>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_storage.UploadsPath" Label="Percorso Upload" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_storage.ProcessingPath" Label="Percorso Elaborazioni Temporanee" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_storage.ExportsPath" Label="Percorso Export PDF / XML" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveStorageAsync">@Loc["Common.Save"]</MudButton>
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+
+        <MudTabPanel Text="Database" Icon="@Icons.Material.Outlined.Storage">
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
+                Provider attivo: <b>@_activeDbConfig.Provider</b>
+                @if (_activeDbConfig.Provider == DatabaseProviderType.Sqlite)
+                {
+                    <span> (@_activeDbConfig.SqlitePath)</span>
+                }
+                else
+                {
+                    <span> (@_activeDbConfig.MySqlHost:@_activeDbConfig.MySqlPort/@_activeDbConfig.MySqlDatabase)</span>
+                }
+                · Configurazione persistita in: <code>@DbConfigStore.ConfigFilePath</code>
+            </MudAlert>
+
+            <MudGrid>
+                <MudItem xs="12">
+                    <MudRadioGroup T="DatabaseProviderType" @bind-Value="_targetDbConfig.Provider" Disabled="_migratingDb">
+                        <MudRadio Value="DatabaseProviderType.Sqlite" Color="Color.Primary">SQLite</MudRadio>
+                        <MudRadio Value="DatabaseProviderType.MySql" Color="Color.Secondary">MySQL</MudRadio>
+                    </MudRadioGroup>
+                </MudItem>
+
+                @if (_targetDbConfig.Provider == DatabaseProviderType.Sqlite)
+                {
+                    <MudItem xs="12">
+                        <MudTextField @bind-Value="_targetDbConfig.SqlitePath" Label="Percorso File SQLite di destinazione" Disabled="_migratingDb" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                }
+                else
+                {
+                    <MudItem xs="12" sm="8">
+                        <MudTextField @bind-Value="_targetDbConfig.MySqlHost" Label="Host MySQL *" Disabled="_migratingDb" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudNumericField @bind-Value="_targetDbConfig.MySqlPort" Label="Porta *" Min="1" Max="65535" Disabled="_migratingDb" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudTextField @bind-Value="_targetDbConfig.MySqlDatabase" Label="Nome Database *" Disabled="_migratingDb" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudTextField @bind-Value="_targetDbConfig.MySqlUsername" Label="Utente *" Disabled="_migratingDb" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudTextField @bind-Value="_targetDbConfig.MySqlPassword" Label="Password" InputType="InputType.Password" Disabled="_migratingDb" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                }
+
+                <MudItem xs="12" Class="d-flex align-center gap-3 flex-wrap mt-2">
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.WifiTethering" OnClick="TestTargetDbAsync" Disabled="@(_testingDb || _migratingDb)">
+                        @(_testingDb ? "Test in corso..." : "Testa Connessione")
+                    </MudButton>
+                    <MudButton Variant="Variant.Filled" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.SwapHoriz" OnClick="RequestDbMigrationAsync" Disabled="@(_testingDb || _migratingDb)">
+                        Migra e Cambia Database
+                    </MudButton>
+                </MudItem>
+
+                @if (_dbTestResult is not null)
+                {
+                    <MudItem xs="12">
+                        <MudAlert Severity="@(_dbTestResult.Success ? Severity.Success : Severity.Error)" Variant="Variant.Outlined">
+                            @_dbTestResult.Message
+                        </MudAlert>
+                    </MudItem>
+                }
+
+                @if (_migratingDb)
+                {
+                    <MudItem xs="12">
+                        <MudPaper Outlined="true" Class="pa-4">
+                            <MudText Typo="Typo.subtitle2" Class="mb-2">@_dbMigrationStage (@_dbMigrationPercent%)</MudText>
+                            <MudProgressLinear Value="@_dbMigrationPercent" Color="Color.Primary" Rounded="true" Size="Size.Medium" />
+                        </MudPaper>
+                    </MudItem>
+                }
+
+                @if (_dbMigrationResult is not null)
+                {
+                    <MudItem xs="12">
+                        <MudAlert Severity="@(_dbMigrationResult.Success ? Severity.Success : Severity.Error)" Variant="Variant.Outlined">
+                            @_dbMigrationResult.Message
+                        </MudAlert>
+                    </MudItem>
+                }
+            </MudGrid>
+
+            @if (_showDbMigrateConfirm)
+            {
+                <MudPaper Outlined="true" Class="pa-4 mt-4" Style="border-color: var(--mud-palette-warning) !important; border-width: 2px;">
+                    <MudText Typo="Typo.subtitle1" Color="Color.Warning" Class="mb-2">
+                        <b>Conferma Migrazione Database (Sovrascrittura Completa)</b>
+                    </MudText>
+                    <MudText Typo="Typo.body2" Class="mb-4">
+                        Tutti i dati eventualmente presenti nel database di destinazione verranno cancellati e sovrascritti. Nessun merge verrà effettuato.
+                    </MudText>
+                    <div class="d-flex gap-2 flex-wrap">
+                        <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="ExecuteDbMigrationAsync" Disabled="_migratingDb">
+                            Conferma: Cancella Destinazione e Migra
+                        </MudButton>
+                        <MudButton Variant="Variant.Outlined" OnClick="@(() => _showDbMigrateConfirm = false)" Disabled="_migratingDb">
+                            @Loc["Common.Cancel"]
+                        </MudButton>
+                    </div>
+                </MudPaper>
+            }
+        </MudTabPanel>
+
+        <MudTabPanel Text="Email (SMTP)" Icon="@Icons.Material.Outlined.Email">
+            <MudGrid>
+                <MudItem xs="12">
+                    <MudSwitch T="bool" @bind-Value="_emailSettings.Enabled" Color="Color.Primary" Label="Abilita invio fatture via Email" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_emailSettings.SmtpHost" Label="Host SMTP (es. smtp.gmail.com)" Disabled="@(!_emailSettings.Enabled)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudNumericField @bind-Value="_emailSettings.SmtpPort" Label="Porta" Min="1" Max="65535" Disabled="@(!_emailSettings.Enabled)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudSelect T="SmtpSecurityMode" @bind-Value="_emailSettings.SecurityMode" Label="Sicurezza" Disabled="@(!_emailSettings.Enabled)" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelectItem Value="SmtpSecurityMode.StartTls">STARTTLS (587)</MudSelectItem>
+                        <MudSelectItem Value="SmtpSecurityMode.SslOnConnect">SSL/TLS (465)</MudSelectItem>
+                        <MudSelectItem Value="SmtpSecurityMode.Auto">Auto</MudSelectItem>
+                        <MudSelectItem Value="SmtpSecurityMode.None">Nessuna (25)</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_emailSettings.SmtpUsername" Label="Username SMTP" Disabled="@(!_emailSettings.Enabled)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_emailSettings.SmtpPassword" Label="Password / App Password SMTP" InputType="InputType.Password" Disabled="@(!_emailSettings.Enabled)" Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="Cifrata su DB tramite ASP.NET Core Data Protection" />
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_emailSettings.FromEmail" Label="Email Mittente *" Disabled="@(!_emailSettings.Enabled)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_emailSettings.FromName" Label="Nome Mittente" Disabled="@(!_emailSettings.Enabled)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_emailSettings.DefaultCc" Label="CC Predefinito (opzionale)" Disabled="@(!_emailSettings.Enabled)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+
+                <MudItem xs="12"><MudDivider Class="my-2" /></MudItem>
+
+                <MudItem xs="12">
+                    <MudText Typo="Typo.subtitle2" Class="mb-1">Placeholder disponibili (clicca per inserire nel Corpo):</MudText>
+                    <div class="d-flex flex-wrap gap-1 mb-2">
+                        @foreach (var ph in EmailSettings.AvailablePlaceholders)
+                        {
+                            var token = ph;
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Info" Disabled="@(!_emailSettings.Enabled)" OnClick="@(() => AppendEmailPlaceholder(token))">
+                                @token
+                            </MudChip>
+                        }
+                    </div>
+                </MudItem>
+
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_emailSettings.SubjectTemplate" Label="Oggetto Email Precompilato" Disabled="@(!_emailSettings.Enabled)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_emailSettings.BodyTemplate" Label="Corpo Email Precompilato" Lines="7" Disabled="@(!_emailSettings.Enabled)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+
+                <MudItem xs="12" Class="d-flex align-center gap-3 flex-wrap">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveEmailSettingsAsync">@Loc["Common.Save"]</MudButton>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Secondary" StartIcon="@Icons.Material.Outlined.WifiTethering" OnClick="TestSmtpAsync" Disabled="@(_testingSmtp || !_emailSettings.Enabled)">
+                        @(_testingSmtp ? "Test SMTP..." : "Testa SMTP")
+                    </MudButton>
+                    @if (_smtpTestResult is not null)
+                    {
+                        <MudText Typo="Typo.body2" Color="@(_smtpTestResult.Success ? Color.Success : Color.Error)">@_smtpTestResult.Message</MudText>
+                    }
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+
+        <MudTabPanel Text="Lingua e Tema" Icon="@Icons.Material.Outlined.Palette">
+            <MudGrid>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="string" @bind-Value="_prefs.DefaultLanguage" Label="Lingua Predefinita" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelectItem Value="@("it")">Italiano (IT)</MudSelectItem>
+                        <MudSelectItem Value="@("en")">English (EN)</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6" Class="d-flex align-center">
+                    <MudSwitch T="bool" @bind-Value="_prefs.DefaultDarkMode" Color="Color.Primary" Label="Tema Scuro Predefinito" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SavePrefsAsync">@Loc["Common.Save"]</MudButton>
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+    </MudTabs>
+}
+
+@code {
+    private bool _loading = true;
+    private bool _testingAi;
+    private bool _testingSmtp;
+    private bool _testingDb;
+    private EmailSettings _emailSettings = new();
+    private EmailOperationResult? _smtpTestResult;
+    private bool _migratingDb;
+    private bool _showDbMigrateConfirm;
+    private int _dbMigrationPercent;
+    private string _dbMigrationStage = string.Empty;
+    private DatabaseConfiguration _activeDbConfig = new();
+    private DatabaseConfiguration _targetDbConfig = new();
+    private DbConnectionTestResult? _dbTestResult;
+    private DbMigrationResult? _dbMigrationResult;
+    private AiProviderConfig _aiConfig = new();
+    private StorageConfig _storage = new();
+    private AppPreferences _prefs = new();
+    private List<AppUser> _users = [];
+    private List<Currency> _currencies = [];
+    private List<string> _strataModels = [];
+    private AiConnectionTestResult? _testResult;
+
+    private AppUser? _editingUser;
+    private string _userPasswordInput = string.Empty;
+    private Currency? _editingCurrency;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        await LoadAllAsync();
+    }
+
+    private async Task LoadAllAsync()
+    {
+        _loading = true;
+        try
+        {
+            _activeDbConfig = DbConfigStore.GetCurrent();
+            _targetDbConfig = _activeDbConfig.Clone();
+            _aiConfig = await SettingsService.GetAiConfigAsync();
+            _emailSettings = await SettingsService.GetEmailSettingsAsync();
+            _storage = await SettingsService.GetStorageConfigAsync();
+            _prefs = await SettingsService.GetAppPreferencesAsync();
+
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _users = await db.Users.AsNoTracking().OrderBy(u => u.Username).ToListAsync();
+            _currencies = await db.Currencies.AsNoTracking().OrderByDescending(c => c.IsDefault).ThenBy(c => c.Code).ToListAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task TestTargetDbAsync()
+    {
+        _testingDb = true;
+        _dbTestResult = null;
+        _dbMigrationResult = null;
+        try
+        {
+            _dbTestResult = await DbMigrationService.TestConnectionAsync(_targetDbConfig);
+        }
+        finally
+        {
+            _testingDb = false;
+        }
+    }
+
+    private async Task RequestDbMigrationAsync()
+    {
+        _dbMigrationResult = null;
+        await TestTargetDbAsync();
+        if (_dbTestResult is { Success: true })
+        {
+            _showDbMigrateConfirm = true;
+        }
+        else
+        {
+            _showDbMigrateConfirm = false;
+            Snackbar.Add("Connessione al database di destinazione non riuscita.", Severity.Error);
+        }
+    }
+
+    private async Task ExecuteDbMigrationAsync()
+    {
+        _showDbMigrateConfirm = false;
+        _migratingDb = true;
+        _dbMigrationPercent = 0;
+        _dbMigrationStage = "Avvio migrazione...";
+        _dbMigrationResult = null;
+        try
+        {
+            var progress = new Progress<DbMigrationProgress>(p =>
+            {
+                _dbMigrationPercent = p.Percent;
+                _dbMigrationStage = p.Stage;
+                InvokeAsync(StateHasChanged);
+            });
+
+            _dbMigrationResult = await DbMigrationService.MigrateAndSwitchAsync(_targetDbConfig, progress);
+            if (_dbMigrationResult.Success)
+            {
+                _activeDbConfig = DbConfigStore.GetCurrent();
+                _targetDbConfig = _activeDbConfig.Clone();
+                Snackbar.Add(_dbMigrationResult.Message, Severity.Success);
+                await LoadAllAsync();
+            }
+            else
+            {
+                Snackbar.Add(_dbMigrationResult.Message, Severity.Error);
+            }
+        }
+        finally
+        {
+            _migratingDb = false;
+        }
+    }
+
+    private void AppendEmailPlaceholder(string placeholder)
+    {
+        _emailSettings.BodyTemplate = string.IsNullOrEmpty(_emailSettings.BodyTemplate)
+            ? placeholder
+            : $"{_emailSettings.BodyTemplate} {placeholder}";
+    }
+
+    private async Task SaveEmailSettingsAsync()
+    {
+        await SettingsService.SaveEmailSettingsAsync(_emailSettings);
+        Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+    }
+
+    private async Task TestSmtpAsync()
+    {
+        _testingSmtp = true;
+        _smtpTestResult = null;
+        try
+        {
+            _smtpTestResult = await EmailSender.TestConnectionAsync(_emailSettings);
+        }
+        finally
+        {
+            _testingSmtp = false;
+        }
+    }
+
+    private async Task SaveAiConfigAsync()
+    {
+        await SettingsService.SaveAiConfigAsync(_aiConfig);
+        Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+    }
+
+    private async Task TestAiAsync()
+    {
+        _testingAi = true;
+        _testResult = null;
+        try
+        {
+            _testResult = await AiClient.TestConnectionAsync(_aiConfig);
+            if (_testResult.AvailableModels is { Count: > 0 } models && _aiConfig.ProviderType == AiProviderType.StrataLocal)
+                _strataModels = models;
+        }
+        finally
+        {
+            _testingAi = false;
+        }
+    }
+
+    private async Task DiscoverStrataModelsAsync()
+    {
+        _testingAi = true;
+        try
+        {
+            _strataModels = await AiClient.DiscoverStrataModelsAsync(_aiConfig.StrataEndpoint, _aiConfig.StrataApiKey);
+            if (_strataModels.Count > 0 && string.IsNullOrWhiteSpace(_aiConfig.StrataModel))
+                _aiConfig.StrataModel = _strataModels[0];
+            Snackbar.Add($"Rilevati {_strataModels.Count} modelli.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Errore discovery: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _testingAi = false;
+        }
+    }
+
+    private void NewUser()
+    {
+        _editingUser = new AppUser { Role = UserRole.Editor, IsActive = true };
+        _userPasswordInput = string.Empty;
+    }
+
+    private void EditUser(AppUser u)
+    {
+        _editingUser = new AppUser
+        {
+            Id = u.Id,
+            Username = u.Username,
+            FullName = u.FullName,
+            Email = u.Email,
+            Role = u.Role,
+            IsActive = u.IsActive
+        };
+        _userPasswordInput = string.Empty;
+    }
+
+    private async Task SaveUserAsync()
+    {
+        if (_editingUser is null) return;
+        if (string.IsNullOrWhiteSpace(_editingUser.Username) || string.IsNullOrWhiteSpace(_editingUser.FullName))
+        {
+            Snackbar.Add("Username e Nome sono obbligatori.", Severity.Warning);
+            return;
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var trimmedUsername = _editingUser.Username?.Trim() ?? string.Empty;
+        var trimmedEmail = _editingUser.Email?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedEmail))
+        {
+            Snackbar.Add("Email obbligatoria.", Severity.Warning);
+            return;
+        }
+        if (await db.Users.AnyAsync(x => x.Id != _editingUser.Id && x.Email.ToLower() == trimmedEmail.ToLower()))
+        {
+            Snackbar.Add($"Email '{trimmedEmail}' già associata ad un altro utente.", Severity.Warning);
+            return;
+        }
+        if (_editingUser.Id == 0)
+        {
+            if (await db.Users.AnyAsync(x => x.Username.ToLower() == trimmedUsername.ToLower()))
+            {
+                Snackbar.Add($"Username '{trimmedUsername}' già esistente.", Severity.Warning);
+                return;
+            }
+            if (_userPasswordInput.Length < 6)
+            {
+                Snackbar.Add("La password deve avere almeno 6 caratteri.", Severity.Warning);
+                return;
+            }
+            _editingUser.Username = trimmedUsername;
+            _editingUser.FullName = _editingUser.FullName.Trim();
+            _editingUser.Email = trimmedEmail;
+            _editingUser.PasswordHash = PasswordHasher.Hash(_userPasswordInput);
+            _editingUser.CreatedAtUtc = DateTime.UtcNow;
+            db.Users.Add(_editingUser);
+        }
+        else
+        {
+            var existing = await db.Users.FirstOrDefaultAsync(x => x.Id == _editingUser.Id);
+            if (existing is null) return;
+
+            var isDemotingOrDisablingAdmin = existing.Role == UserRole.Admin && existing.IsActive
+                && (_editingUser.Role != UserRole.Admin || !_editingUser.IsActive);
+            if (isDemotingOrDisablingAdmin)
+            {
+                var otherActiveAdmins = await db.Users.CountAsync(x => x.Id != existing.Id && x.Role == UserRole.Admin && x.IsActive);
+                if (otherActiveAdmins == 0)
+                {
+                    Snackbar.Add("Impossibile disattivare o rimuovere il ruolo Admin all'ultimo amministratore attivo.", Severity.Error);
+                    return;
+                }
+            }
+
+            existing.FullName = _editingUser.FullName.Trim();
+            existing.Email = trimmedEmail;
+            existing.Role = _editingUser.Role;
+            existing.IsActive = _editingUser.IsActive;
+            if (!string.IsNullOrWhiteSpace(_userPasswordInput))
+            {
+                if (_userPasswordInput.Length < 6)
+                {
+                    Snackbar.Add("La nuova password deve avere almeno 6 caratteri.", Severity.Warning);
+                    return;
+                }
+                existing.PasswordHash = PasswordHasher.Hash(_userPasswordInput);
+            }
+        }
+
+        await db.SaveChangesAsync();
+        _editingUser = null;
+        Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+        await LoadAllAsync();
+    }
+
+    private void NewCurrency() => _editingCurrency = new Currency { IsActive = true, DecimalSeparator = ",", ThousandsSeparator = "." };
+
+    private void EditCurrency(Currency c) => _editingCurrency = new Currency
+    {
+        Id = c.Id, Code = c.Code, Symbol = c.Symbol, Name = c.Name,
+        DecimalSeparator = c.DecimalSeparator, ThousandsSeparator = c.ThousandsSeparator,
+        IsDefault = c.IsDefault, IsActive = c.IsActive
+    };
+
+    private async Task SaveCurrencyAsync()
+    {
+        if (_editingCurrency is null || string.IsNullOrWhiteSpace(_editingCurrency.Code))
+        {
+            Snackbar.Add("Il codice valuta ISO è obbligatorio.", Severity.Warning);
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_editingCurrency.Symbol) || string.IsNullOrWhiteSpace(_editingCurrency.Name))
+        {
+            Snackbar.Add("Simbolo e Nome della valuta sono obbligatori.", Severity.Warning);
+            return;
+        }
+        _editingCurrency.Code = _editingCurrency.Code.Trim().ToUpperInvariant();
+        _editingCurrency.Symbol = _editingCurrency.Symbol.Trim();
+        _editingCurrency.Name = _editingCurrency.Name.Trim();
+        _editingCurrency.DecimalSeparator = string.IsNullOrEmpty(_editingCurrency.DecimalSeparator) ? "," : _editingCurrency.DecimalSeparator;
+        _editingCurrency.ThousandsSeparator = string.IsNullOrEmpty(_editingCurrency.ThousandsSeparator) ? "." : _editingCurrency.ThousandsSeparator;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (await db.Currencies.AnyAsync(c => c.Code == _editingCurrency.Code && c.Id != _editingCurrency.Id))
+        {
+            Snackbar.Add($"Valuta '{_editingCurrency.Code}' già presente.", Severity.Warning);
+            return;
+        }
+        if (_editingCurrency.IsDefault)
+        {
+            await db.Currencies.ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDefault, false));
+        }
+
+        if (_editingCurrency.Id == 0)
+            db.Currencies.Add(_editingCurrency);
+        else
+            db.Currencies.Update(_editingCurrency);
+
+        await db.SaveChangesAsync();
+        _editingCurrency = null;
+        Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+        await LoadAllAsync();
+    }
+
+    private async Task SaveStorageAsync()
+    {
+        await SettingsService.SaveStorageConfigAsync(_storage);
+        Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+    }
+
+    private async Task SavePrefsAsync()
+    {
+        await SettingsService.SaveAppPreferencesAsync(_prefs);
+        Loc.SetLanguage(_prefs.DefaultLanguage);
+        ThemeState.SetDarkMode(_prefs.DefaultDarkMode);
+        Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+    }
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Loc.OnLanguageChanged -= HandleLanguageChanged;
+}

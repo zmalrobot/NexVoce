@@ -1,0 +1,25 @@
+[Unit]
+Description=NexVoce Blazor Web Application
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/nexvoce
+ExecStart=/usr/bin/dotnet /opt/nexvoce/NexVoce.Web.dll
+Restart=always
+RestartSec=10
+KillSignal=SIGINT
+SyslogIdentifier=nexvoce
+User=nexvoce
+
+# Tuned for low-RAM Linux VMs (e.g. GCP e2-micro 1 GB RAM)
+MemoryMax=512M
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=ASPNETCORE_URLS=http://127.0.0.1:5000
+Environment=DOTNET_gcServer=0
+Environment=DOTNET_GCHeapHardLimit=0x18000000
+Environment=NexVoce__DatabasePath=/var/lib/nexvoce/nexvoce.db
+Environment=NexVoce__DbConfigPath=/var/lib/nexvoce/dbconfig.json
+Environment=NexVoce__DataProtectionKeysPath=/var/lib/nexvoce/keys
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,39 @@
+﻿@implements IDisposable
+@inject LocalizationService Loc
+
+<MudNavMenu Class="nexvoce-nav-menu mt-3">
+    <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.Dashboard">
+        @Loc["Nav.Dashboard"]
+    </MudNavLink>
+    <MudNavLink Href="/company" Icon="@Icons.Material.Outlined.Business">
+        @Loc["Nav.Company"]
+    </MudNavLink>
+    <MudNavLink Href="/clients" Icon="@Icons.Material.Outlined.People">
+        @Loc["Nav.Clients"]
+    </MudNavLink>
+    <MudNavLink Href="/products" Icon="@Icons.Material.Outlined.LocalShipping">
+        @Loc["Nav.Products"]
+    </MudNavLink>
+    <MudNavLink Href="/components" Icon="@Icons.Material.Outlined.Extension">
+        @Loc["Nav.Components"]
+    </MudNavLink>
+    <MudNavLink Href="/invoices" Icon="@Icons.Material.Outlined.ReceiptLong">
+        @Loc["Nav.Invoices"]
+    </MudNavLink>
+    <MudNavLink Href="/ai-processing" Icon="@Icons.Material.Outlined.AutoAwesome">
+        @Loc["Nav.AiProcessing"]
+    </MudNavLink>
+
+    <AuthorizeView Roles="Admin">
+        <MudDivider Class="my-3 mx-4" />
+        <MudNavLink Href="/settings" Icon="@Icons.Material.Outlined.Settings">
+            @Loc["Nav.Settings"]
+        </MudNavLink>
+    </AuthorizeView>
+</MudNavMenu>
+
+@code {
+    protected override void OnInitialized() => Loc.OnLanguageChanged += HandleChanged;
+    private void HandleChanged() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Loc.OnLanguageChanged -= HandleChanged;
+}

@@ -1,0 +1,772 @@
+@page "/invoices/new"
+@page "/invoices/{Id:int}"
+@attribute [Authorize]
+@implements IDisposable
+@using Microsoft.EntityFrameworkCore
+@using NexVoce.Infrastructure.Export
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject ISystemSettingsService SettingsService
+@inject IEmailSenderService EmailSender
+@inject IInvoicePdfGenerator PdfGenerator
+@inject IFatturaPaXmlGenerator XmlGenerator
+@inject LocalizationService Loc
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>NexVoce — @(_invoice.Id == 0 ? Loc["Invoice.New"] : $"Fattura {_invoice.InvoiceNumber}")</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div class="d-flex align-center gap-2">
+        <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" Href="/invoices" />
+        <MudText Typo="Typo.h5">@(_invoice.Id == 0 ? Loc["Invoice.New"] : $"Fattura {_invoice.InvoiceNumber}")</MudText>
+        @if (_invoice.IsAiProcessed)
+        {
+            <span class="nexvoce-status-pill nexvoce-pill-draft-ai">
+                <MudIcon Icon="@Icons.Material.Outlined.AutoAwesome" Size="Size.Small" /> AI
+            </span>
+        }
+    </div>
+    <div class="d-flex gap-2 flex-wrap align-center">
+        @if (!_canEdit)
+        {
+            <MudChip T="string" Color="Color.Warning" Variant="Variant.Outlined">@Loc["Common.ReadOnly"]</MudChip>
+        }
+        @if (_invoice.Id > 0)
+        {
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.PictureAsPdf" Href="@($"/api/invoices/{_invoice.Id}/pdf")" Target="_blank">PDF</MudButton>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Code" Href="@($"/api/invoices/{_invoice.Id}/xml")" Target="_blank">XML FatturaPA</MudButton>
+            @if (_emailSettings.Enabled)
+            {
+                <AuthorizeView Roles="Admin,Editor">
+                    <MudButton Variant="Variant.Outlined" Color="Color.Secondary" StartIcon="@Icons.Material.Outlined.Email" OnClick="OpenEmailDialog">
+                        Invia Email
+                    </MudButton>
+                </AuthorizeView>
+            }
+        }
+        <AuthorizeView Roles="Admin,Editor">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Save" OnClick="SaveAsync" Disabled="_saving">
+                @(_saving ? "Salvataggio..." : Loc["Common.Save"])
+            </MudButton>
+        </AuthorizeView>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <MudPaper Class="nexvoce-card pa-6">
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="120px" Class="mb-4" />
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="240px" />
+    </MudPaper>
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(_invoice.MonthlySummaryWarning))
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+            <b>Cross-check Riepilogo Mensile AI:</b> @_invoice.MonthlySummaryWarning
+        </MudAlert>
+    }
+    else if (_invoice.MonthlySummaryExpectedSubtotal.HasValue)
+    {
+        <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+            <b>Cross-check Riepilogo Mensile OK:</b> Attesi @_invoice.MonthlySummaryExpectedCount viaggi per @DateTimeDisplayHelper.FormatCurrency(_invoice.MonthlySummaryExpectedSubtotal.Value, _invoice.CurrencyCode).
+        </MudAlert>
+    }
+
+    <MudGrid>
+        <MudItem xs="12" lg="@(_previewLine is not null ? 8 : 12)">
+            <MudPaper Class="nexvoce-card pa-5 mb-4">
+                <MudGrid>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudSelect T="int" Label="@Loc["Invoice.Client"]" Value="_invoice.ClientId" ValueChanged="OnClientChanged" Disabled="@(!_canEdit)" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            @foreach (var c in _clients)
+                            {
+                                <MudSelectItem Value="@c.Id">@c.Name (@c.TimeZoneId)</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="6" sm="3" md="3">
+                        <MudTextField @bind-Value="_invoice.InvoiceNumber" Label="@Loc["Invoice.Number"]" Disabled="@(!_canEdit)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="6" sm="3" md="3">
+                        <MudTextField @bind-Value="_invoice.OrderNumber" Label="@Loc["Invoice.OrderNumber"]" Disabled="@(!_canEdit)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4" md="2">
+                        <MudDatePicker Label="@Loc["Invoice.Date"]" @bind-Date="_issueDateLocal" DateFormat="dd/MM/yyyy" Disabled="@(!_canEdit)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+
+                    <MudItem xs="6" sm="3">
+                        <MudSelect T="InvoiceStatus" @bind-Value="_invoice.Status" Label="@Loc["Common.Status"]" Disabled="@(!_canEdit)" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            <MudSelectItem Value="InvoiceStatus.Draft">@Loc["Status.Draft"]</MudSelectItem>
+                            <MudSelectItem Value="InvoiceStatus.Processing">@Loc["Status.Processing"]</MudSelectItem>
+                            <MudSelectItem Value="InvoiceStatus.Completed">@Loc["Status.Completed"]</MudSelectItem>
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="6" sm="3">
+                        <MudSelect T="string" @bind-Value="_invoice.CurrencyCode" Label="Valuta" Disabled="@(!_canEdit)" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            @foreach (var cur in _currencies)
+                            {
+                                <MudSelectItem Value="@cur.Code">@cur.Code (@cur.Symbol)</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="6" sm="3" Class="d-flex align-center">
+                        <MudSwitch T="bool" @bind-Value="_invoice.IsCourtesyCopy" Disabled="@(!_canEdit)" Color="Color.Primary" Label="@Loc["Invoice.CourtesyCopy"]" />
+                    </MudItem>
+                    <MudItem xs="6" sm="3" Class="d-flex align-center">
+                        <MudSwitch T="bool" @bind-Value="_invoice.IsAiProcessed" Disabled="@(!_canEdit)" Color="Color.Secondary" Label="Elaborata con AI" />
+                    </MudItem>
+                </MudGrid>
+            </MudPaper>
+
+            <MudPaper Class="nexvoce-card pa-5 mb-4">
+                <div class="d-flex justify-space-between align-center mb-3">
+                    <MudText Typo="Typo.h6">@Loc["Invoice.Lines"] (@_invoice.Lines.Count)</MudText>
+                    <AuthorizeView Roles="Admin,Editor">
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Add" OnClick="AddLine">
+                            @Loc["Invoice.AddLine"]
+                        </MudButton>
+                    </AuthorizeView>
+                </div>
+
+                @foreach (var line in GetOrderedLines())
+                {
+                    <MudPaper Outlined="true" Class="pa-3 mb-3" Style="border-radius: 10px;">
+                        <MudGrid>
+                            <MudItem xs="6" sm="4" md="2">
+                                <MudDatePicker Label="@Loc["Invoice.Date"]"
+                                               Date="@GetLineLocalDate(line)"
+                                               DateChanged="@(d => OnLineDateChanged(line, d))"
+                                               DateFormat="dd/MM/yyyy"
+                                               Disabled="@(!_canEdit)"
+                                               Variant="Variant.Outlined"
+                                               Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="6" sm="4" md="2">
+                                <MudSelect T="string" Value="line.ItemName" ValueChanged="@(v => OnLineProductChanged(line, v))" Label="Articolo" Disabled="@(!_canEdit)" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                    @foreach (var p in _products)
+                                    {
+                                        <MudSelectItem Value="@p.Name">@p.Name</MudSelectItem>
+                                    }
+                                    @if (!_products.Any(p => p.Name == line.ItemName))
+                                    {
+                                        <MudSelectItem Value="@line.ItemName">@line.ItemName</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </MudItem>
+                            <MudItem xs="12" sm="12" md="4">
+                                <MudTextField @bind-Value="line.Description" Label="Descrizione (B.N. / Tratta)" Disabled="@(!_canEdit)" Lines="3" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="4" sm="4" md="1">
+                                <MudNumericField T="decimal" Value="line.Quantity" ValueChanged="@(v => { line.Quantity = v; Recalculate(); })" Disabled="@(!_canEdit)" Label="Q.tà" Format="0.##" HideSpinButtons="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="4" sm="4" md="1">
+                                <MudNumericField T="decimal" Value="line.UnitPrice" ValueChanged="@(v => { line.UnitPrice = v; Recalculate(); })" Disabled="@(!_canEdit)" Label="Prezzo" Format="0.00" HideSpinButtons="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="4" sm="4" md="2" Class="d-flex flex-column justify-space-between align-end">
+                                <MudText Typo="Typo.subtitle1">@DateTimeDisplayHelper.FormatCurrency(line.LineTotal, _invoice.CurrencyCode)</MudText>
+                                <div class="d-flex gap-1">
+                                    @if (!string.IsNullOrWhiteSpace(line.SourceImagePath) && line.Id > 0)
+                                    {
+                                        <MudTooltip Text="@Loc["Invoice.SourcePreview"]">
+                                            <MudIconButton Icon="@Icons.Material.Outlined.Image" Color="Color.Secondary" Size="Size.Small" OnClick="@(() => _previewLine = line)" />
+                                        </MudTooltip>
+                                    }
+                                    <AuthorizeView Roles="Admin,Editor">
+                                        <MudIconButton Icon="@Icons.Material.Outlined.Delete" Color="Color.Error" Size="Size.Small" OnClick="@(() => RemoveLine(line))" />
+                                    </AuthorizeView>
+                                </div>
+                            </MudItem>
+                        </MudGrid>
+                    </MudPaper>
+                }
+            </MudPaper>
+
+            <MudPaper Class="nexvoce-card pa-5">
+                <MudGrid>
+                    <MudItem xs="12" md="6">
+                        <MudText Typo="Typo.subtitle1" Class="mb-3">Componenti Fiscali & Pagamento</MudText>
+                        <MudGrid>
+                            <MudItem xs="6">
+                                <MudNumericField T="decimal" Value="_invoice.DiscountPercent" ValueChanged="@(v => { _invoice.DiscountPercent = v; Recalculate(); })" Disabled="@(!_canEdit)" Label="Sconto (%)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="6">
+                                <MudNumericField T="decimal" Value="_invoice.RoundingEuro" ValueChanged="@(v => { _invoice.RoundingEuro = v; Recalculate(); })" Disabled="@(!_canEdit)" Label="Arrotondamento (€)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="12">
+                                <MudTextField @bind-Value="_invoice.SurchargeDescription" Disabled="@(!_canEdit)" Label="Descrizione Maggiorazione" Placeholder="Rincaro spese gasolio:" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="6">
+                                <MudNumericField T="decimal" Value="_invoice.SurchargeValue" ValueChanged="@(v => { _invoice.SurchargeValue = v; Recalculate(); })" Disabled="@(!_canEdit)" Label="Maggiorazione (€)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="6">
+                                <MudNumericField T="decimal" Value="_invoice.SurchargePercent" ValueChanged="@(v => { _invoice.SurchargePercent = v; Recalculate(); })" Disabled="@(!_canEdit)" Label="Maggiorazione (%)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="6">
+                                <MudNumericField T="decimal" Value="_invoice.VatRatePercent" ValueChanged="@(v => { _invoice.VatRatePercent = v; Recalculate(); })" Disabled="@(!_canEdit)" Label="IVA (%)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="6">
+                                <MudTextField @bind-Value="_invoice.VatNature" Disabled="@(!_canEdit)" Label="Natura IVA (se 0%)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="12">
+                                <MudTextField @bind-Value="_invoice.Notes" Disabled="@(!_canEdit)" Label="Note / Termini" Lines="2" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </MudItem>
+                        </MudGrid>
+                    </MudItem>
+
+                    <MudItem xs="12" md="6">
+                        <MudPaper Outlined="true" Class="pa-5" Style="border-radius: 12px;">
+                            <MudText Typo="Typo.subtitle1" Class="mb-3">Riepilogo Totali (Formula Fiscale)</MudText>
+                            <div class="d-flex justify-space-between py-1">
+                                <span>Imponibile (Subtotale)</span>
+                                <b>@DateTimeDisplayHelper.FormatCurrency(_invoice.Subtotal, _invoice.CurrencyCode)</b>
+                            </div>
+                            @if (_invoice.DiscountPercent != 0)
+                            {
+                                <div class="d-flex justify-space-between py-1">
+                                    <span>Valore sconto @_invoice.DiscountPercent.ToString("0.00")%</span>
+                                    <span>-@DateTimeDisplayHelper.FormatCurrency(_invoice.DiscountValueCalculated, _invoice.CurrencyCode)</span>
+                                </div>
+                            }
+                            @if (_invoice.DiscountAmount != 0)
+                            {
+                                <div class="d-flex justify-space-between py-1">
+                                    <span>Sconto fisso</span>
+                                    <span>-@DateTimeDisplayHelper.FormatCurrency(_invoice.DiscountAmount, _invoice.CurrencyCode)</span>
+                                </div>
+                            }
+                            @if (_invoice.RoundingEuro != 0)
+                            {
+                                <div class="d-flex justify-space-between py-1">
+                                    <span>Arrotondamento</span>
+                                    <span>@DateTimeDisplayHelper.FormatCurrency(_invoice.RoundingEuro, _invoice.CurrencyCode)</span>
+                                </div>
+                            }
+                            @if (_invoice.SurchargeValue != 0)
+                            {
+                                <div class="d-flex justify-space-between py-1">
+                                    <span>@(_invoice.SurchargeDescription ?? "Maggiorazione")</span>
+                                    <span>+@DateTimeDisplayHelper.FormatCurrency(_invoice.SurchargeValue, _invoice.CurrencyCode)</span>
+                                </div>
+                            }
+                            @if (_invoice.SurchargePercent != 0)
+                            {
+                                <div class="d-flex justify-space-between py-1">
+                                    <span>@(_invoice.SurchargeDescription ?? "Maggiorazione") (@_invoice.SurchargePercent.ToString("0.00")%)</span>
+                                    <span>+@DateTimeDisplayHelper.FormatCurrency(_invoice.SurchargePercentCalculated, _invoice.CurrencyCode)</span>
+                                </div>
+                            }
+                            <MudDivider Class="my-2" />
+                            <div class="d-flex justify-space-between py-1">
+                                <span>Imponibile Finale</span>
+                                <b>@DateTimeDisplayHelper.FormatCurrency(_invoice.TaxableFinal, _invoice.CurrencyCode)</b>
+                            </div>
+                            <div class="d-flex justify-space-between py-1">
+                                <span>I.V.A. (@_invoice.VatRatePercent.ToString("0.00")%)</span>
+                                <b>@DateTimeDisplayHelper.FormatCurrency(_invoice.VatAmount, _invoice.CurrencyCode)</b>
+                            </div>
+                            <MudDivider Class="my-2" />
+                            <div class="d-flex justify-space-between py-1">
+                                <MudText Typo="Typo.h6">Totale</MudText>
+                                <MudText Typo="Typo.h6" Color="Color.Primary">@DateTimeDisplayHelper.FormatCurrency(_invoice.TotalAmount, _invoice.CurrencyCode)</MudText>
+                            </div>
+                        </MudPaper>
+                    </MudItem>
+                </MudGrid>
+            </MudPaper>
+        </MudItem>
+
+        @if (_previewLine is not null)
+        {
+            <MudItem xs="12" lg="4">
+                <MudPaper Class="nexvoce-card pa-4" Style="position: sticky; top: 80px;">
+                    <div class="d-flex justify-space-between align-center mb-3">
+                        <MudText Typo="Typo.subtitle1">@Loc["Invoice.SourcePreview"]</MudText>
+                        <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" OnClick="@(() => _previewLine = null)" />
+                    </div>
+                    <img src="/api/files/source/@_previewLine.Id" alt="Foto agenda sorgente" class="nexvoce-invoice-thumb" />
+                    @if (_previewLine.AiConfidence.HasValue)
+                    {
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2 d-block">
+                            Confidenza AI: @((_previewLine.AiConfidence.Value * 100).ToString("0"))%
+                        </MudText>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_previewLine.AiNotes))
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">@_previewLine.AiNotes</MudAlert>
+                    }
+                </MudPaper>
+            </MudItem>
+        }
+    </MudGrid>
+
+    <MudDialog @bind-Visible="_showEmailDialog" Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true })">
+        <TitleContent>
+            <div class="d-flex align-center gap-2">
+                <MudIcon Icon="@Icons.Material.Outlined.Email" Color="Color.Primary" />
+                <MudText Typo="Typo.h6">Invia Fattura @_invoice.InvoiceNumber via Email</MudText>
+            </div>
+        </TitleContent>
+        <DialogContent>
+            <MudGrid>
+                <MudItem xs="12" sm="7">
+                    <MudTextField @bind-Value="_emailTo" Label="Destinatario (A) *" Placeholder="fatture@cliente.it" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_sendingEmail" />
+                </MudItem>
+                <MudItem xs="12" sm="5">
+                    <MudTextField @bind-Value="_emailCc" Label="CC (opzionale)" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_sendingEmail" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_emailSubject" Label="Oggetto *" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_sendingEmail" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_emailBody" Label="Messaggio" Lines="9" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_sendingEmail" />
+                </MudItem>
+                <MudItem xs="12">
+                    <div class="d-flex align-center gap-3 flex-wrap">
+                        <MudChip T="string" Color="Color.Primary" Variant="Variant.Outlined" Icon="@Icons.Material.Outlined.AttachFile">
+                            @GetPdfFileName()
+                        </MudChip>
+                        <MudCheckBox T="bool" @bind-Value="_attachXml" Label="Allega anche XML FatturaPA" Disabled="_sendingEmail" Dense="true" />
+                    </div>
+                </MudItem>
+            </MudGrid>
+        </DialogContent>
+        <DialogActions>
+            <MudButton Variant="Variant.Outlined" OnClick="@(() => _showEmailDialog = false)" Disabled="_sendingEmail">
+                @Loc["Common.Cancel"]
+            </MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Send" OnClick="SendEmailAsync" Disabled="_sendingEmail">
+                @(_sendingEmail ? "Invio in corso..." : "Invia")
+            </MudButton>
+        </DialogActions>
+    </MudDialog>
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private bool _loading = true;
+    private bool _saving;
+    private bool _canEdit;
+    private bool _hasLoaded;
+    private int? _loadedId;
+    private Invoice _invoice = new();
+    private DateTime? _issueDateLocal = DateTime.Today;
+    private List<Client> _clients = [];
+    private List<ProductService> _products = [];
+    private List<Currency> _currencies = [];
+    private CompanyProfile? _company;
+    private EmailSettings _emailSettings = new();
+
+    private bool _showEmailDialog;
+    private bool _sendingEmail;
+    private bool _attachXml;
+    private string _emailTo = string.Empty;
+    private string _emailCc = string.Empty;
+    private string _emailSubject = string.Empty;
+    private string _emailBody = string.Empty;
+    private InvoiceLine? _previewLine;
+
+    protected override void OnInitialized()
+    {
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_hasLoaded && _loadedId == Id)
+            return;
+
+        _hasLoaded = true;
+        _loadedId = Id;
+        await LoadInvoiceAsync();
+    }
+
+    private async Task LoadInvoiceAsync()
+    {
+        _loading = true;
+        _previewLine = null;
+        try
+        {
+            if (AuthStateTask is not null)
+            {
+                var auth = await AuthStateTask;
+                _canEdit = auth.User.IsInRole("Admin") || auth.User.IsInRole("Editor");
+            }
+
+            if ((!Id.HasValue || Id.Value <= 0) && !_canEdit)
+            {
+                Navigation.NavigateTo("/access-denied");
+                return;
+            }
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _clients = await db.Clients.AsNoTracking().OrderBy(c => c.Name).ToListAsync();
+            _products = await db.Products.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Name).ToListAsync();
+            _currencies = await db.Currencies.AsNoTracking().Where(c => c.IsActive).ToListAsync();
+            var company = await db.CompanyProfiles.AsNoTracking().FirstOrDefaultAsync();
+            _company = company;
+            _emailSettings = await SettingsService.GetEmailSettingsAsync();
+
+            if (Id.HasValue && Id.Value > 0)
+            {
+                var loaded = await db.Invoices
+                    .Include(i => i.Client)
+                    .Include(i => i.Lines.OrderBy(l => l.SortOrder))
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(i => i.Id == Id.Value);
+
+                if (loaded is null)
+                {
+                    Navigation.NavigateTo("/invoices");
+                    return;
+                }
+                if (loaded.Status == InvoiceStatus.Processing)
+                {
+                    Snackbar.Add("Questa fattura è attualmente in elaborazione AI. Attendi il completamento.", Severity.Warning);
+                    Navigation.NavigateTo("/ai-processing");
+                    return;
+                }
+
+                _invoice = loaded;
+                _issueDateLocal = DateTimeDisplayHelper.ConvertUtcToClientTime(_invoice.IssueDateUtc, _invoice.Client?.TimeZoneId).Date;
+                _previewLine = _invoice.Lines.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l.SourceImagePath));
+            }
+            else
+            {
+                var firstClient = _clients.FirstOrDefault();
+                _invoice = new Invoice
+                {
+                    ClientId = firstClient?.Id ?? 0,
+                    InvoiceNumber = $"{DateTime.UtcNow:MM/yy}",
+                    OrderNumber = firstClient?.DefaultOrderNumber,
+                    IssueDateUtc = DateTime.UtcNow,
+                    Status = InvoiceStatus.Draft,
+                    IsCourtesyCopy = true,
+                    CurrencyCode = firstClient?.DefaultCurrencyCode ?? company?.DefaultCurrencyCode ?? "EUR",
+                    DiscountPercent = firstClient?.DefaultDiscountPercent ?? company?.DefaultDiscountPercent ?? 2m,
+                    VatRatePercent = company?.DefaultVatRate ?? 22m,
+                    PaymentMethodCode = company?.PaymentMethodCode ?? "MP05",
+                    PaymentMethodDescription = company?.PaymentMethodDescription ?? "Bonifico bancario",
+                    Iban = company?.Iban
+                };
+                _issueDateLocal = DateTimeDisplayHelper.ConvertUtcToClientTime(_invoice.IssueDateUtc, firstClient?.TimeZoneId).Date;
+                AddLine();
+            }
+
+            Recalculate();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void OnClientChanged(int clientId)
+    {
+        _invoice.ClientId = clientId;
+        var client = _clients.FirstOrDefault(c => c.Id == clientId);
+        if (client is not null && _invoice.Id == 0)
+        {
+            if (client.DefaultDiscountPercent.HasValue) _invoice.DiscountPercent = client.DefaultDiscountPercent.Value;
+            if (!string.IsNullOrWhiteSpace(client.DefaultOrderNumber)) _invoice.OrderNumber = client.DefaultOrderNumber;
+            _invoice.CurrencyCode = client.DefaultCurrencyCode;
+            Recalculate();
+        }
+    }
+
+    private void AddLine()
+    {
+        var clientTz = _clients.FirstOrDefault(c => c.Id == _invoice.ClientId)?.TimeZoneId;
+        var nextOrder = _invoice.Lines.Count == 0 ? 1 : _invoice.Lines.Max(l => l.SortOrder) + 1;
+        _invoice.Lines.Add(new InvoiceLine
+        {
+            SortOrder = nextOrder,
+            ItemName = "Km",
+            Quantity = 1m,
+            UnitPrice = 0m,
+            TripDateUtc = DateTimeDisplayHelper.ConvertClientDateToUtcMidday(DateTime.Today, clientTz),
+            Description = "B.N.\nPartenza - "
+        });
+        SortLinesChronologically();
+        Recalculate();
+    }
+
+    private List<InvoiceLine> GetOrderedLines() =>
+        _invoice.Lines
+            .OrderBy(l => l.TripDateUtc ?? DateTime.MaxValue)
+            .ThenBy(l => l.SortOrder)
+            .ThenBy(l => l.Id)
+            .ToList();
+
+    private void SortLinesChronologically()
+    {
+        var ordered = GetOrderedLines();
+        for (var i = 0; i < ordered.Count; i++)
+            ordered[i].SortOrder = i + 1;
+        _invoice.Lines = ordered;
+    }
+
+    private DateTime? GetLineLocalDate(InvoiceLine line)
+    {
+        if (!line.TripDateUtc.HasValue) return null;
+        var clientTz = _clients.FirstOrDefault(c => c.Id == _invoice.ClientId)?.TimeZoneId;
+        return DateTimeDisplayHelper.ConvertUtcToClientTime(line.TripDateUtc.Value, clientTz).Date;
+    }
+
+    private void OnLineDateChanged(InvoiceLine line, DateTime? newDate)
+    {
+        if (newDate.HasValue)
+        {
+            var clientTz = _clients.FirstOrDefault(c => c.Id == _invoice.ClientId)?.TimeZoneId;
+            line.TripDateUtc = DateTimeDisplayHelper.ConvertClientDateToUtcMidday(newDate.Value, clientTz);
+        }
+        else
+        {
+            line.TripDateUtc = null;
+        }
+        SortLinesChronologically();
+    }
+
+    private void RemoveLine(InvoiceLine line)
+    {
+        if (_previewLine == line) _previewLine = null;
+        _invoice.Lines.Remove(line);
+        Recalculate();
+    }
+
+    private void OnLineProductChanged(InvoiceLine line, string productName)
+    {
+        line.ItemName = productName;
+        var product = _products.FirstOrDefault(p => string.Equals(p.Name, productName, StringComparison.OrdinalIgnoreCase));
+        if (product is not null)
+        {
+            if (line.UnitPrice == 0m && product.BasePrice > 0m)
+                line.UnitPrice = product.BasePrice;
+            if (string.IsNullOrWhiteSpace(line.Description) && !string.IsNullOrWhiteSpace(product.DescriptionTemplate))
+                line.Description = product.DescriptionTemplate;
+        }
+        Recalculate();
+    }
+
+    private void Recalculate() => InvoiceCalculator.Calculate(_invoice);
+
+    private async Task SaveAsync()
+    {
+        if (!_canEdit)
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        if (_invoice.ClientId == 0)
+        {
+            Snackbar.Add("Seleziona un cliente prima di salvare.", Severity.Warning);
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_invoice.InvoiceNumber))
+        {
+            Snackbar.Add("Inserisci il numero fattura.", Severity.Warning);
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            SortLinesChronologically();
+            Recalculate();
+            var localDate = _issueDateLocal ?? DateTime.Today;
+            var clientTz = _clients.FirstOrDefault(c => c.Id == _invoice.ClientId)?.TimeZoneId;
+            _invoice.IssueDateUtc = DateTimeDisplayHelper.ConvertClientDateToUtcMidday(localDate, clientTz);
+            _invoice.DueDateUtc ??= _invoice.IssueDateUtc.AddDays(30);
+            _invoice.UpdatedAtUtc = DateTime.UtcNow;
+
+            await using var db = await DbFactory.CreateDbContextAsync();
+            if (_invoice.Id == 0)
+            {
+                _invoice.CreatedAtUtc = DateTime.UtcNow;
+                _invoice.Client = null;
+                db.Invoices.Add(_invoice);
+                await db.SaveChangesAsync();
+                Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+                Navigation.NavigateTo($"/invoices/{_invoice.Id}");
+            }
+            else
+            {
+                var previewSortOrder = _previewLine?.SortOrder;
+                var existing = await db.Invoices
+                    .Include(i => i.Lines)
+                    .FirstOrDefaultAsync(i => i.Id == _invoice.Id);
+                if (existing is null) return;
+
+                existing.ClientId = _invoice.ClientId;
+                existing.InvoiceNumber = _invoice.InvoiceNumber;
+                existing.OrderNumber = _invoice.OrderNumber;
+                existing.IssueDateUtc = _invoice.IssueDateUtc;
+                existing.DueDateUtc = _invoice.DueDateUtc;
+                existing.Status = _invoice.Status;
+                existing.IsCourtesyCopy = _invoice.IsCourtesyCopy;
+                existing.IsAiProcessed = _invoice.IsAiProcessed;
+                existing.CurrencyCode = _invoice.CurrencyCode;
+                existing.DiscountPercent = _invoice.DiscountPercent;
+                existing.DiscountAmount = _invoice.DiscountAmount;
+                existing.RoundingEuro = _invoice.RoundingEuro;
+                existing.SurchargeDescription = _invoice.SurchargeDescription;
+                existing.SurchargeValue = _invoice.SurchargeValue;
+                existing.SurchargePercent = _invoice.SurchargePercent;
+                existing.VatRatePercent = _invoice.VatRatePercent;
+                existing.VatNature = _invoice.VatNature;
+                existing.Notes = _invoice.Notes;
+                existing.UpdatedAtUtc = DateTime.UtcNow;
+
+                db.InvoiceLines.RemoveRange(existing.Lines);
+                existing.Lines.Clear();
+                var orderedLines = GetOrderedLines();
+                var order = 1;
+                foreach (var l in orderedLines)
+                {
+                    existing.Lines.Add(new InvoiceLine
+                    {
+                        SortOrder = order++,
+                        ItemName = l.ItemName,
+                        Description = l.Description,
+                        Quantity = l.Quantity,
+                        Unit = l.Unit,
+                        UnitPrice = l.UnitPrice,
+                        LineTotal = l.LineTotal,
+                        TripDateUtc = l.TripDateUtc,
+                        DeliveryNotesRaw = l.DeliveryNotesRaw,
+                        DeliveryNotesExpanded = l.DeliveryNotesExpanded,
+                        RouteText = l.RouteText,
+                        SourceImagePath = l.SourceImagePath,
+                        SourceJobItemId = l.SourceJobItemId,
+                        AiConfidence = l.AiConfidence,
+                        AiNotes = l.AiNotes
+                    });
+                }
+
+                InvoiceCalculator.Calculate(existing);
+                await db.SaveChangesAsync();
+
+                // Refresh in-memory lines with newly generated DB IDs so /api/files/source/{lineId} remains valid
+                _invoice.Lines = existing.Lines.OrderBy(l => l.SortOrder).ToList();
+                if (previewSortOrder.HasValue)
+                {
+                    _previewLine = _invoice.Lines.FirstOrDefault(l => l.SortOrder == previewSortOrder.Value && !string.IsNullOrWhiteSpace(l.SourceImagePath));
+                }
+                Recalculate();
+
+                Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private string GetPdfFileName()
+    {
+        var safeNum = (_invoice.InvoiceNumber ?? "fattura").Replace('/', '_').Replace('\\', '_').Replace(' ', '_');
+        return $"Fattura_{safeNum}.pdf";
+    }
+
+    private void OpenEmailDialog()
+    {
+        Recalculate();
+        var client = _clients.FirstOrDefault(c => c.Id == _invoice.ClientId) ?? _invoice.Client;
+        _invoice.Client = client;
+
+        _emailTo = client?.Email?.Trim() ?? string.Empty;
+        _emailCc = _emailSettings.DefaultCc?.Trim() ?? string.Empty;
+        _emailSubject = EmailTemplateRenderer.Render(_emailSettings.SubjectTemplate, _invoice, _company);
+        _emailBody = EmailTemplateRenderer.Render(_emailSettings.BodyTemplate, _invoice, _company);
+        _attachXml = false;
+        _showEmailDialog = true;
+    }
+
+    private async Task SendEmailAsync()
+    {
+        if (!_canEdit)
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_emailTo))
+        {
+            Snackbar.Add("Inserisci l'indirizzo email del destinatario.", Severity.Warning);
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_emailSubject))
+        {
+            Snackbar.Add("Inserisci l'oggetto dell'email.", Severity.Warning);
+            return;
+        }
+
+        _sendingEmail = true;
+        try
+        {
+            Recalculate();
+            var client = _clients.FirstOrDefault(c => c.Id == _invoice.ClientId) ?? _invoice.Client;
+            _invoice.Client = client;
+            var company = _company ?? new CompanyProfile { CompanyName = "NexVoce" };
+
+            var attachments = new List<InvoiceEmailAttachment>
+            {
+                new(GetPdfFileName(), "application/pdf", PdfGenerator.GeneratePdf(_invoice, company))
+            };
+
+            if (_attachXml)
+            {
+                var xml = XmlGenerator.GenerateXml(_invoice, company);
+                var vatClean = new string((company.VatNumber ?? string.Empty).Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+                if (vatClean.StartsWith("IT", StringComparison.Ordinal) && vatClean.Length > 2)
+                    vatClean = vatClean[2..];
+                if (string.IsNullOrWhiteSpace(vatClean))
+                    vatClean = "00000000000";
+                attachments.Add(new InvoiceEmailAttachment(
+                    $"IT{vatClean}_{_invoice.Id:D5}.xml",
+                    "application/xml",
+                    System.Text.Encoding.UTF8.GetBytes(xml)));
+            }
+
+            var res = await EmailSender.SendInvoiceEmailAsync(new InvoiceEmailRequest(
+                _emailTo.Trim(),
+                string.IsNullOrWhiteSpace(_emailCc) ? null : _emailCc.Trim(),
+                _emailSubject.Trim(),
+                _emailBody ?? string.Empty,
+                attachments));
+
+            if (res.Success)
+            {
+                if (_invoice.Status != InvoiceStatus.Completed)
+                {
+                    await using var db = await DbFactory.CreateDbContextAsync();
+                    var entity = await db.Invoices.FirstOrDefaultAsync(i => i.Id == _invoice.Id);
+                    if (entity is not null)
+                    {
+                        entity.Status = InvoiceStatus.Completed;
+                        entity.UpdatedAtUtc = DateTime.UtcNow;
+                        await db.SaveChangesAsync();
+                    }
+                    _invoice.Status = InvoiceStatus.Completed;
+                }
+
+                Snackbar.Add($"{res.Message} Fattura marcata come Completata.", Severity.Success);
+                _showEmailDialog = false;
+            }
+            else
+            {
+                Snackbar.Add(res.Message, Severity.Error);
+            }
+        }
+        finally
+        {
+            _sendingEmail = false;
+        }
+    }
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Loc.OnLanguageChanged -= HandleLanguageChanged;
+}

@@ -1,0 +1,701 @@
+@page "/ai-processing"
+@attribute [Authorize]
+@implements IAsyncDisposable
+@using Microsoft.EntityFrameworkCore
+@using NexVoce.Infrastructure.Ai
+@using NexVoce.Infrastructure.Media
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject IAiPipelineService PipelineService
+@inject IMediaIngestionService MediaService
+@inject ISystemSettingsService SettingsService
+@inject AiJobNotifier JobNotifier
+@inject LocalizationService Loc
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<PageTitle>NexVoce — @Loc["Ai.Title"]</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <MudText Typo="Typo.h5">@Loc["Ai.Title"]</MudText>
+    <div class="d-flex align-center gap-2 flex-wrap">
+        @if (_ffmpegStatus is not null)
+        {
+            <MudChip T="string" Color="@(_ffmpegStatus.IsAvailable ? Color.Success : Color.Warning)" Variant="Variant.Outlined" Size="Size.Small">
+                @(_ffmpegStatus.IsAvailable ? Loc["Ai.FfmpegAvailable"] : "ffmpeg assente")
+            </MudChip>
+        }
+        <MudChip T="string" Color="Color.Primary" Variant="Variant.Outlined" Size="Size.Small">
+            Provider: @_activeProviderLabel
+        </MudChip>
+    </div>
+</div>
+
+@if (_ffmpegStatus is { IsAvailable: false })
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+        @Loc["Ai.FfmpegMissing"]
+    </MudAlert>
+}
+
+<AuthorizeView Roles="Admin,Editor">
+    <MudPaper Class="nexvoce-card pa-4 pa-sm-6 mb-5">
+        <MudText Typo="Typo.h6" Class="mb-4">@Loc["Ai.UploadFiles"]</MudText>
+        <MudGrid>
+            <MudItem xs="12" sm="4">
+                <MudSelect T="int" @bind-Value="_selectedClientId" Label="@Loc["Invoice.Client"]" Variant="Variant.Outlined" Margin="Margin.Dense">
+                    @foreach (var c in _clients)
+                    {
+                        <MudSelectItem Value="@c.Id">@c.Name</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudTextField @bind-Value="_targetInvoiceNumber" Label="@Loc["Invoice.Number"]" Placeholder="es. 09/26" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudTextField @bind-Value="_targetOrderNumber" Label="@Loc["Invoice.OrderNumber"]" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+
+            <MudItem xs="12">
+                <div class="d-flex gap-2 flex-wrap mb-3">
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Secondary"
+                               StartIcon="@Icons.Material.Outlined.PhotoCamera"
+                               OnClick="ToggleCameraPanelAsync"
+                               Disabled="_submitting">
+                        @(_cameraPanelOpen ? "Chiudi Fotocamera" : Loc["Ai.TakePhoto"])
+                    </MudButton>
+
+                    <label class="mud-button-root mud-button mud-button-outlined mud-button-outlined-default mud-button-outlined-size-medium mud-ripple"
+                           style="cursor: pointer; display: inline-flex; align-items: center; gap: 8px; padding: 6px 16px; border-radius: 12px; font-weight: 600; font-size: 0.875rem;">
+                        <MudIcon Icon="@Icons.Material.Outlined.AddAPhoto" Size="Size.Small" />
+                        <span>Fotocamera di Sistema (Fallback Mobile)</span>
+                        <InputFile OnChange="OnFallbackCameraFilesSelected"
+                                   accept="image/*"
+                                   capture="environment"
+                                   multiple
+                                   style="display: none;" />
+                    </label>
+                </div>
+
+                @if (_cameraPanelOpen)
+                {
+                    <MudPaper Outlined="true" Class="pa-4 mb-4" Style="border-radius: 12px;">
+                        <div class="d-flex justify-space-between align-center flex-wrap gap-2 mb-3">
+                            <MudText Typo="Typo.subtitle1">
+                                <b>Acquisizione Live Fotocamera / Webcam</b>
+                                @if (_capturedPhotos.Count > 0)
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Success" Class="ml-2">@_capturedPhotos.Count scatti</MudChip>
+                                }
+                            </MudText>
+                            <div class="d-flex gap-2 flex-wrap">
+                                @if (_cameraActive && _cameraCount > 1)
+                                {
+                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Cameraswitch" OnClick="SwitchCameraAsync">
+                                        Cambia Fotocamera
+                                    </MudButton>
+                                }
+                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default" StartIcon="@Icons.Material.Outlined.Close" OnClick="CloseCameraAsync">
+                                    @Loc["Common.Close"]
+                                </MudButton>
+                            </div>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(_cameraError))
+                        {
+                            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-3">
+                                @_cameraError
+                            </MudAlert>
+                        }
+
+                        <div class="@(_cameraActive ? "" : "d-none")">
+                            <video id="@CameraVideoElementId" autoplay playsinline muted class="nexvoce-camera-video mb-3"></video>
+                            <div class="d-flex justify-center gap-3 flex-wrap">
+                                <MudButton Variant="Variant.Filled"
+                                           Color="Color.Primary"
+                                           Size="Size.Large"
+                                           StartIcon="@Icons.Material.Outlined.Camera"
+                                           OnClick="CapturePhotoAsync">
+                                    Scatta Foto (@(_capturedPhotos.Count + 1))
+                                </MudButton>
+                                <MudButton Variant="Variant.Outlined"
+                                           Color="Color.Success"
+                                           StartIcon="@Icons.Material.Outlined.Check"
+                                           Disabled="@(_capturedPhotos.Count == 0)"
+                                           OnClick="CloseCameraAsync">
+                                    Usa @_capturedPhotos.Count Foto
+                                </MudButton>
+                            </div>
+                        </div>
+                    </MudPaper>
+                }
+
+                <MudFileUpload T="IReadOnlyList<IBrowserFile>"
+                               FilesChanged="OnFilesSelected"
+                               Accept="@AcceptFilter"
+                               MaximumFileCount="100">
+                    <CustomContent Context="uploadCtx">
+                        <MudPaper Outlined="true" Class="pa-4 pa-sm-6 text-center" Style="border-style: dashed; border-radius: 12px; cursor: pointer;" @onclick="@uploadCtx.OpenFilePickerAsync">
+                            <MudIcon Icon="@Icons.Material.Outlined.CloudUpload" Size="Size.Large" Color="Color.Primary" />
+                            <MudText Typo="Typo.subtitle1" Class="mt-2">
+                                Trascina o seleziona Foto (JPEG, PNG, WebP), Archivi ZIP @(_ffmpegStatus?.IsAvailable == true ? "o Video (MP4, MOV, MKV, WebM)" : "")
+                            </MudText>
+                            @if (_selectedFiles.Count > 0)
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Success" Class="mt-2" Style="word-break: break-word;">
+                                    @_selectedFiles.Count file selezionati (@string.Join(", ", _selectedFiles.Take(4).Select(f => f.Name))@(_selectedFiles.Count > 4 ? "..." : ""))
+                                </MudText>
+                            }
+                        </MudPaper>
+                    </CustomContent>
+                </MudFileUpload>
+
+                @if (_capturedPhotos.Count > 0)
+                {
+                    <div class="mt-4">
+                        <div class="d-flex justify-space-between align-center flex-wrap gap-2 mb-2">
+                            <MudText Typo="Typo.subtitle2">
+                                Foto acquisite da fotocamera (@_capturedPhotos.Count)
+                            </MudText>
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="@(() => _capturedPhotos.Clear())">
+                                Svuota scatti
+                            </MudButton>
+                        </div>
+                        <div class="nexvoce-capture-grid">
+                            @foreach (var shot in _capturedPhotos)
+                            {
+                                <div class="nexvoce-capture-tile">
+                                    <img src="@shot.DataUrl" alt="@shot.FileName" />
+                                    <div class="d-flex justify-space-between align-center px-2 py-1">
+                                        <MudText Typo="Typo.caption" Style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@shot.FileName</MudText>
+                                        <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => RemoveCapturedPhoto(shot))" />
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </MudItem>
+
+            <MudItem xs="12" Class="d-flex justify-end">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           StartIcon="@Icons.Material.Outlined.AutoAwesome"
+                           Disabled="@(_submitting || (_selectedFiles.Count == 0 && _capturedPhotos.Count == 0) || _selectedClientId == 0)"
+                           OnClick="StartJobAsync">
+                    @(_submitting ? "Avvio elaborazione..." : Loc["Ai.StartProcessing"])
+                </MudButton>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+</AuthorizeView>
+
+<MudText Typo="Typo.h6" Class="mb-3">@Loc["Ai.JobsHistory"]</MudText>
+
+@if (_loading)
+{
+    <MudPaper Class="nexvoce-card pa-6">
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="84px" Class="mb-3" />
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="84px" />
+    </MudPaper>
+}
+else if (_jobs.Count == 0)
+{
+    <MudPaper Class="nexvoce-card pa-6 text-center">
+        <MudText Color="Color.Secondary">@Loc["Dash.NoActiveJobs"]</MudText>
+    </MudPaper>
+}
+else
+{
+    @foreach (var job in _jobs)
+    {
+        var pct = job.TotalItems > 0 ? (double)job.ProcessedItems / job.TotalItems * 100.0 : 0.0;
+        var remaining = Math.Max(0, job.TotalItems - job.ProcessedItems);
+        <MudPaper Class="nexvoce-card pa-4 pa-sm-5 mb-4">
+            <div class="d-flex align-center justify-space-between flex-wrap gap-3 mb-3">
+                <div class="d-flex align-center gap-3 flex-wrap" style="min-width: 0;">
+                    @if (!string.IsNullOrWhiteSpace(job.ThumbnailPath))
+                    {
+                        <img src="/api/files/job-thumb/@job.Id" alt="thumb" style="width: 64px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--mud-palette-lines-default);" />
+                    }
+                    <div style="min-width: 0;">
+                        <MudText Typo="Typo.subtitle1" Style="word-break: break-word;">
+                            <b>@job.JobCode</b> — Fattura @job.TargetInvoiceNumber (@(job.Client?.Name ?? "-"))
+                        </MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            @job.ProviderType (@job.ModelName) · @job.ProcessedItems/@job.TotalItems pagine · Rimanenti: @remaining · Errori: @job.FailedItems · Ignorate: @job.IgnoredItems
+                        </MudText>
+                    </div>
+                </div>
+                <div class="d-flex align-center gap-2 flex-wrap">
+                    @{ var isRunning = IsJobRunning(job.Status); }
+                    <span class="nexvoce-status-pill @GetJobPillClass(job.Status)">@job.Status</span>
+
+                    <AuthorizeView Roles="Admin,Editor">
+                        @if (isRunning)
+                        {
+                            <MudTooltip Text="Termina al completamento della pagina in corso (salva le righe già estratte)">
+                                <MudButton Size="Size.Small"
+                                           Variant="Variant.Outlined"
+                                           Color="Color.Warning"
+                                           StartIcon="@Icons.Material.Outlined.StopCircle"
+                                           OnClick="@(() => StopJobAsync(job.Id))">
+                                    Termina
+                                </MudButton>
+                            </MudTooltip>
+                            <MudTooltip Text="Interrompe immediatamente la chiamata AI in corso e sblocca la fattura in Bozza">
+                                <MudButton Size="Size.Small"
+                                           Variant="Variant.Filled"
+                                           Color="Color.Error"
+                                           StartIcon="@Icons.Material.Outlined.Cancel"
+                                           OnClick="@(() => KillJobAsync(job.Id))">
+                                    Killa
+                                </MudButton>
+                            </MudTooltip>
+                        }
+                    </AuthorizeView>
+
+                    @if (job.FailedItems > 0 && !isRunning)
+                    {
+                        <AuthorizeView Roles="Admin,Editor">
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.Replay" OnClick="@(() => RetryJobAsync(job.Id))">
+                                @Loc["Common.Retry"] (@job.FailedItems)
+                            </MudButton>
+                        </AuthorizeView>
+                    }
+                    @if (job.InvoiceId.HasValue)
+                    {
+                        <MudTooltip Text="@(isRunning ? "Elaborazione AI in corso..." : "Apri dettaglio fattura")">
+                            <MudButton Size="Size.Small"
+                                       Variant="Variant.Filled"
+                                       Color="Color.Primary"
+                                       Disabled="isRunning"
+                                       Href="@(isRunning ? null : $"/invoices/{job.InvoiceId.Value}")">
+                                Apri Fattura
+                            </MudButton>
+                        </MudTooltip>
+                    }
+
+                    <AuthorizeView Roles="Admin,Editor">
+                        <MudTooltip Text="Elimina questo job di elaborazione (la fattura collegata resta intatta)">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Delete"
+                                           Size="Size.Small"
+                                           Color="Color.Error"
+                                           OnClick="@(() => DeleteJobAsync(job))" />
+                        </MudTooltip>
+                    </AuthorizeView>
+                </div>
+            </div>
+
+            <MudProgressLinear Value="@pct" Color="@(job.FailedItems > 0 ? Color.Warning : Color.Primary)" Rounded="true" Size="Size.Medium" Class="mb-3" />
+
+            <MudExpansionPanels Elevation="0">
+                <MudExpansionPanel Text="@($"Dettaglio Pagine / Frame ({job.Items.Count})")">
+                    <MudTable Items="@job.Items.OrderBy(i => i.SortOrder)" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm" HorizontalScrollbar="true">
+                        <HeaderContent>
+                            <MudTh>#</MudTh>
+                            <MudTh>File</MudTh>
+                            <MudTh>@Loc["Common.Status"]</MudTh>
+                            <MudTh>Classificazione</MudTh>
+                            <MudTh>Retry</MudTh>
+                            <MudTh>Errore / Note</MudTh>
+                        </HeaderContent>
+                        <RowTemplate>
+                            <MudTd DataLabel="#">@context.SortOrder</MudTd>
+                            <MudTd DataLabel="File" Style="word-break: break-word;">@context.OriginalFileName</MudTd>
+                            <MudTd DataLabel="@Loc["Common.Status"]">@context.Status</MudTd>
+                            <MudTd DataLabel="Classificazione">@context.Classification</MudTd>
+                            <MudTd DataLabel="Retry">@context.RetryCount</MudTd>
+                            <MudTd DataLabel="Errore / Note">
+                                @if (!string.IsNullOrWhiteSpace(context.ErrorMessage))
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Error">@context.ErrorMessage</MudText>
+                                }
+                            </MudTd>
+                        </RowTemplate>
+                    </MudTable>
+                </MudExpansionPanel>
+            </MudExpansionPanels>
+        </MudPaper>
+    }
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private const string CameraVideoElementId = "nexvoce-camera-video";
+
+    private bool _loading = true;
+    private bool _submitting;
+    private FfmpegStatus? _ffmpegStatus;
+    private string _activeProviderLabel = "-";
+    private List<Client> _clients = [];
+    private List<AiProcessingJob> _jobs = [];
+    private IReadOnlyList<IBrowserFile> _selectedFiles = [];
+    private readonly List<CapturedPhoto> _capturedPhotos = [];
+    private int _captureCounter;
+
+    private IJSObjectReference? _cameraModule;
+    private bool _cameraPanelOpen;
+    private bool _cameraActive;
+    private int _cameraCount;
+    private string? _cameraError;
+
+    private int _selectedClientId;
+    private string _targetInvoiceNumber = $"{DateTime.UtcNow:MM/yy}";
+    private string _targetOrderNumber = string.Empty;
+
+    private sealed record CapturedPhoto(string FileName, string DataUrl, byte[] Bytes);
+    private sealed record CameraStartResult(bool Success, string? Code, string? Message, int CameraCount, string? FacingMode);
+    private sealed record CameraCaptureResult(bool Success, string? DataUrl, string? Base64, int Width, int Height, string? Message);
+
+    private string AcceptFilter => _ffmpegStatus?.IsAvailable == true
+        ? ".jpg,.jpeg,.png,.webp,.zip,.mp4,.mov,.webm,.mkv,.avi,.m4v"
+        : ".jpg,.jpeg,.png,.webp,.zip";
+
+    protected override async Task OnInitializedAsync()
+    {
+        JobNotifier.OnJobUpdated += HandleJobUpdated;
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        _ffmpegStatus = await MediaService.CheckFfmpegAvailabilityAsync();
+        var aiCfg = await SettingsService.GetAiConfigAsync();
+        _activeProviderLabel = $"{aiCfg.ProviderType} ({aiCfg.ActiveModel})";
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _clients = await db.Clients.AsNoTracking().OrderBy(c => c.Name).ToListAsync();
+        if (_clients.Count > 0)
+        {
+            _selectedClientId = _clients[0].Id;
+            _targetOrderNumber = _clients[0].DefaultOrderNumber ?? string.Empty;
+        }
+
+        await LoadJobsAsync();
+    }
+
+    private async Task LoadJobsAsync()
+    {
+        _loading = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _jobs = await db.AiJobs.AsNoTracking()
+                .Include(j => j.Client)
+                .Include(j => j.Items)
+                .OrderByDescending(j => j.CreatedAtUtc)
+                .Take(20)
+                .ToListAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void OnFilesSelected(IReadOnlyList<IBrowserFile> files)
+    {
+        _selectedFiles = files ?? [];
+    }
+
+    private async Task OnFallbackCameraFilesSelected(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            foreach (var file in e.GetMultipleFiles(50))
+            {
+                await using var stream = file.OpenReadStream(maxAllowedSize: 30L * 1024 * 1024);
+                using var ms = new MemoryStream();
+                await stream.CopyToAsync(ms);
+                var bytes = ms.ToArray();
+                var mime = string.IsNullOrWhiteSpace(file.ContentType) ? "image/jpeg" : file.ContentType;
+                var dataUrl = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+                _captureCounter++;
+                var name = string.IsNullOrWhiteSpace(file.Name) ? $"camera_{_captureCounter:D2}.jpg" : file.Name;
+                _capturedPhotos.Add(new CapturedPhoto(name, dataUrl, bytes));
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Errore acquisizione foto: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task EnsureCameraModuleAsync()
+    {
+        if (_cameraModule is not null) return;
+        try
+        {
+            _cameraModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/camera.js");
+        }
+        catch (Exception ex)
+        {
+            _cameraError = $"Impossibile caricare il modulo fotocamera: {ex.Message}";
+            throw;
+        }
+    }
+
+    private async Task ToggleCameraPanelAsync()
+    {
+        if (_cameraPanelOpen)
+        {
+            await CloseCameraAsync();
+            return;
+        }
+
+        _cameraPanelOpen = true;
+        _cameraError = null;
+        _cameraActive = false;
+        StateHasChanged();
+        await Task.Yield();
+
+        try
+        {
+            await EnsureCameraModuleAsync();
+            var res = await _cameraModule!.InvokeAsync<CameraStartResult>("startCamera", CameraVideoElementId, "environment", null);
+            _cameraActive = res.Success;
+            _cameraCount = res.CameraCount;
+            _cameraError = res.Success ? null : res.Message;
+        }
+        catch (Exception ex)
+        {
+            _cameraActive = false;
+            _cameraError = $"Impossibile avviare la fotocamera: {ex.Message}";
+        }
+    }
+
+    private async Task SwitchCameraAsync()
+    {
+        if (_cameraModule is null) return;
+        try
+        {
+            var res = await _cameraModule.InvokeAsync<CameraStartResult>("switchCamera", CameraVideoElementId);
+            _cameraActive = res.Success;
+            _cameraCount = res.CameraCount;
+            _cameraError = res.Success ? null : res.Message;
+        }
+        catch (Exception ex)
+        {
+            _cameraError = $"Errore cambio fotocamera: {ex.Message}";
+        }
+    }
+
+    private async Task CapturePhotoAsync()
+    {
+        if (_cameraModule is null || !_cameraActive) return;
+        try
+        {
+            var res = await _cameraModule.InvokeAsync<CameraCaptureResult>("capturePhoto", CameraVideoElementId, 0.88, 2048);
+            if (!res.Success || string.IsNullOrWhiteSpace(res.Base64) || string.IsNullOrWhiteSpace(res.DataUrl))
+            {
+                Snackbar.Add(res.Message ?? "Impossibile acquisire lo scatto.", Severity.Warning);
+                return;
+            }
+
+            var bytes = Convert.FromBase64String(res.Base64);
+            _captureCounter++;
+            _capturedPhotos.Add(new CapturedPhoto($"camera_{_captureCounter:D2}.jpg", res.DataUrl, bytes));
+            Snackbar.Add($"Foto #{_capturedPhotos.Count} acquisita.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Errore scatto foto: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private void RemoveCapturedPhoto(CapturedPhoto shot) => _capturedPhotos.Remove(shot);
+
+    private async Task CloseCameraAsync()
+    {
+        _cameraPanelOpen = false;
+        _cameraActive = false;
+        _cameraError = null;
+        if (_cameraModule is not null)
+        {
+            try
+            {
+                await _cameraModule.InvokeVoidAsync("stopCamera", CameraVideoElementId);
+            }
+            catch
+            {
+                // ignore circuit/JS errors on close
+            }
+        }
+    }
+
+    private async Task<bool> CanEditAsync()
+    {
+        if (AuthStateTask is null) return false;
+        var auth = await AuthStateTask;
+        return auth.User.IsInRole("Admin") || auth.User.IsInRole("Editor");
+    }
+
+    private async Task StartJobAsync()
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        if (_selectedClientId == 0 || string.IsNullOrWhiteSpace(_targetInvoiceNumber) || (_selectedFiles.Count == 0 && _capturedPhotos.Count == 0))
+        {
+            Snackbar.Add("Seleziona cliente, numero fattura e almeno un file o una foto.", Severity.Warning);
+            return;
+        }
+
+        if (_cameraPanelOpen)
+            await CloseCameraAsync();
+
+        _submitting = true;
+        try
+        {
+            var userId = 0;
+            if (AuthStateTask is not null)
+            {
+                var auth = await AuthStateTask;
+                int.TryParse(auth.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out userId);
+            }
+
+            var uploaded = new List<UploadedSourceFile>();
+            var tempUploadFiles = new List<string>();
+            try
+            {
+                foreach (var shot in _capturedPhotos)
+                {
+                    uploaded.Add(new UploadedSourceFile(shot.FileName, new MemoryStream(shot.Bytes)));
+                }
+
+                // Stream browser uploads directly to temp files on disk to avoid RAM spikes / OOM on small VMs
+                foreach (var file in _selectedFiles)
+                {
+                    var tempPath = Path.Combine(Path.GetTempPath(), $"nexvoce_up_{Guid.NewGuid():N}{Path.GetExtension(file.Name)}");
+                    tempUploadFiles.Add(tempPath);
+                    await using (var writeFs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                    {
+                        await using var rs = file.OpenReadStream(maxAllowedSize: 250L * 1024 * 1024);
+                        await rs.CopyToAsync(writeFs);
+                    }
+                    var readFs = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                    uploaded.Add(new UploadedSourceFile(file.Name, readFs));
+                }
+
+                var job = await PipelineService.CreateJobAsync(
+                    _selectedClientId,
+                    _targetInvoiceNumber,
+                    _targetOrderNumber,
+                    uploaded,
+                    userId > 0 ? userId : null);
+
+                _selectedFiles = [];
+                _capturedPhotos.Clear();
+                Snackbar.Add($"Job {job.JobCode} avviato in background ({job.TotalItems} pagine).", Severity.Success);
+                await LoadJobsAsync();
+            }
+            finally
+            {
+                foreach (var u in uploaded)
+                    await u.Content.DisposeAsync();
+                foreach (var tf in tempUploadFiles)
+                {
+                    try { if (File.Exists(tf)) File.Delete(tf); } catch { }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Errore avvio job: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _submitting = false;
+        }
+    }
+
+    private async Task RetryJobAsync(int jobId)
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        await PipelineService.RetryFailedItemsAsync(jobId);
+        Snackbar.Add("Retry avviato per gli elementi falliti.", Severity.Info);
+        await LoadJobsAsync();
+    }
+
+    private async Task StopJobAsync(int jobId)
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        await PipelineService.RequestGracefulStopAsync(jobId);
+        Snackbar.Add("Arresto richiesto: il job terminerà al completamento della pagina corrente.", Severity.Warning);
+        await LoadJobsAsync();
+    }
+
+    private async Task KillJobAsync(int jobId)
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        await PipelineService.ForceKillJobAsync(jobId);
+        Snackbar.Add("Job terminato forzatamente (Kill). La fattura è stata sbloccata in Bozza.", Severity.Error);
+        await LoadJobsAsync();
+    }
+
+    private async Task DeleteJobAsync(AiProcessingJob job)
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        await PipelineService.DeleteJobAsync(job.Id);
+        Snackbar.Add($"Job {job.JobCode} eliminato (la fattura collegata è stata mantenuta).", Severity.Success);
+        await LoadJobsAsync();
+    }
+
+    private void HandleJobUpdated(int jobId)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            await LoadJobsAsync();
+            StateHasChanged();
+        });
+    }
+
+    private static bool IsJobRunning(AiJobStatus status) =>
+        status is AiJobStatus.Pending or AiJobStatus.ExtractingFrames or AiJobStatus.Processing;
+
+    private static string GetJobPillClass(AiJobStatus status) => status switch
+    {
+        AiJobStatus.Completed => "nexvoce-pill-completed",
+        AiJobStatus.Processing or AiJobStatus.ExtractingFrames or AiJobStatus.Pending => "nexvoce-pill-processing",
+        AiJobStatus.Failed or AiJobStatus.CompletedWithErrors => "nexvoce-pill-failed",
+        _ => "nexvoce-pill-draft"
+    };
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+
+    public async ValueTask DisposeAsync()
+    {
+        JobNotifier.OnJobUpdated -= HandleJobUpdated;
+        Loc.OnLanguageChanged -= HandleLanguageChanged;
+
+        if (_cameraModule is not null)
+        {
+            try
+            {
+                await _cameraModule.InvokeVoidAsync("stopCamera", CameraVideoElementId);
+                await _cameraModule.DisposeAsync();
+            }
+            catch
+            {
+                // ignore JSDisconnectedException on circuit teardown
+            }
+        }
+    }
+}

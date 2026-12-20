@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NexVoce.Domain/NexVoce.Domain.csproj" />
+    <Project Path="src/NexVoce.Infrastructure/NexVoce.Infrastructure.csproj" />
+    <Project Path="src/NexVoce.Web/NexVoce.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NexVoce.Tests/NexVoce.Tests.csproj" />
+  </Folder>
+</Solution>

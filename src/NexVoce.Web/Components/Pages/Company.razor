@@ -1,0 +1,384 @@
+@page "/company"
+@attribute [Authorize]
+@implements IDisposable
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject ISystemSettingsService SettingsService
+@inject LocalizationService Loc
+@inject ISnackbar Snackbar
+
+<PageTitle>NexVoce — @Loc["Nav.Company"]</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <MudText Typo="Typo.h5">@Loc["Nav.Company"]</MudText>
+    <div class="d-flex align-center gap-2">
+        <AuthorizeView Roles="Admin,Editor">
+            @if (_isEditMode)
+            {
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Default"
+                           StartIcon="@Icons.Material.Outlined.Visibility"
+                           OnClick="SwitchToViewModeAsync"
+                           Disabled="_saving">
+                    Visualizza
+                </MudButton>
+            }
+            else
+            {
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Primary"
+                           StartIcon="@Icons.Material.Outlined.Edit"
+                           OnClick="@(() => _isEditMode = true)">
+                    Edit
+                </MudButton>
+            }
+        </AuthorizeView>
+        <AuthorizeView Roles="Viewer">
+            <MudChip T="string" Color="Color.Warning" Variant="Variant.Outlined">@Loc["Common.ReadOnly"]</MudChip>
+        </AuthorizeView>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <MudPaper Class="nexvoce-card pa-6">
+        <div class="d-flex flex-column align-center mb-6">
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Width="180px" Height="90px" Class="mb-3" />
+            <MudSkeleton SkeletonType="SkeletonType.Text" Width="260px" Height="36px" />
+        </div>
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" />
+    </MudPaper>
+}
+else if (!_isEditMode)
+{
+    <MudPaper Class="nexvoce-card pa-5 pa-sm-8">
+        <!-- Centered Logo & Company Identity -->
+        <div class="d-flex flex-column align-center text-center mb-6">
+            @if (!string.IsNullOrWhiteSpace(_company.LogoPath))
+            {
+                <div class="pa-3 mb-4" style="background: #FFFFFF; border: 1px solid var(--mud-palette-lines-default); border-radius: 14px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);">
+                    <img src="/api/files/company-logo?v=@_company.UpdatedAtUtc.Ticks"
+                         alt="Logo Aziendale"
+                         style="max-height: 110px; max-width: 260px; object-fit: contain; display: block;" />
+                </div>
+            }
+            else
+            {
+                <MudAvatar Color="Color.Primary" Size="Size.Large" Class="mb-3" Style="width: 72px; height: 72px;">
+                    <MudIcon Icon="@Icons.Material.Outlined.Business" Size="Size.Large" />
+                </MudAvatar>
+            }
+
+            <MudText Typo="Typo.h5" Style="font-weight: 700;">@DisplayValue(_company.CompanyName)</MudText>
+
+            <div class="d-flex justify-center flex-wrap gap-2 mt-2">
+                @if (!string.IsNullOrWhiteSpace(_company.VatNumber))
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary">
+                        P. IVA: @_company.VatNumber
+                    </MudChip>
+                }
+                @if (!string.IsNullOrWhiteSpace(_company.TaxCode))
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">
+                        C.F.: @_company.TaxCode
+                    </MudChip>
+                }
+                @if (!string.IsNullOrWhiteSpace(_company.RegimeFiscale))
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Secondary">
+                        Regime: @_company.RegimeFiscale
+                    </MudChip>
+                }
+            </div>
+        </div>
+
+        <MudDivider Class="mb-6" />
+
+        <!-- Structured Details Grid -->
+        <MudGrid Spacing="4">
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4" Style="border-radius: 12px; height: 100%;">
+                    <div class="d-flex align-center gap-2 mb-3">
+                        <MudIcon Icon="@Icons.Material.Outlined.Badge" Color="Color.Primary" Size="Size.Small" />
+                        <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">Dati Fiscali</MudText>
+                    </div>
+                    @RenderInfoRow("Ragione Sociale", _company.CompanyName)
+                    @RenderInfoRow("Partita IVA", _company.VatNumber)
+                    @RenderInfoRow("Codice Fiscale", _company.TaxCode)
+                    @RenderInfoRow("Regime Fiscale", _company.RegimeFiscale)
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4" Style="border-radius: 12px; height: 100%;">
+                    <div class="d-flex align-center gap-2 mb-3">
+                        <MudIcon Icon="@Icons.Material.Outlined.LocationOn" Color="Color.Primary" Size="Size.Small" />
+                        <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">Sede Legale</MudText>
+                    </div>
+                    @RenderInfoRow("Indirizzo", FormatAddress())
+                    @RenderInfoRow("Città", _company.City)
+                    @RenderInfoRow("Provincia / CAP", FormatProvinceCap())
+                    @RenderInfoRow("Nazione", _company.Country)
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4" Style="border-radius: 12px; height: 100%;">
+                    <div class="d-flex align-center gap-2 mb-3">
+                        <MudIcon Icon="@Icons.Material.Outlined.ContactMail" Color="Color.Primary" Size="Size.Small" />
+                        <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">Contatti &amp; Pagamento</MudText>
+                    </div>
+                    @RenderInfoRow("Email", _company.Email)
+                    @RenderInfoRow("PEC", _company.PecEmail)
+                    @RenderInfoRow("Telefono", _company.Phone)
+                    @RenderInfoRow("IBAN", _company.Iban)
+                    @RenderInfoRow("Pagamento", FormatPayment())
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4" Style="border-radius: 12px; height: 100%;">
+                    <div class="d-flex align-center gap-2 mb-3">
+                        <MudIcon Icon="@Icons.Material.Outlined.ReceiptLong" Color="Color.Primary" Size="Size.Small" />
+                        <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">Impostazioni Fatturazione</MudText>
+                    </div>
+                    @RenderInfoRow("Valuta Predefinita", _company.DefaultCurrencyCode)
+                    @RenderInfoRow("IVA Predefinita", $"{_company.DefaultVatRate:0.##}%")
+                    @RenderInfoRow("Sconto Predefinito", $"{_company.DefaultDiscountPercent:0.##}%")
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+}
+else
+{
+    <AuthorizeView Roles="Admin,Editor" Context="auth">
+        <MudPaper Class="nexvoce-card pa-4 pa-sm-6">
+            <MudGrid>
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_company.CompanyName" Label="Ragione Sociale *" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="3">
+                    <MudTextField @bind-Value="_company.VatNumber" Label="Partita IVA" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="3">
+                    <MudTextField @bind-Value="_company.TaxCode" Label="Codice Fiscale" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_company.AddressLine1" Label="Indirizzo (Riga 1)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_company.AddressLine2" Label="Indirizzo (Riga 2)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_company.City" Label="Città" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="6" sm="2">
+                    <MudTextField @bind-Value="_company.Province" Label="Provincia" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudTextField @bind-Value="_company.PostalCode" Label="CAP" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="3">
+                    <MudTextField @bind-Value="_company.Country" Label="Nazione (ISO, es. IT)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+
+                <MudItem xs="12"><MudDivider Class="my-2" /></MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_company.RegimeFiscale" Label="Regime Fiscale (FatturaPA, es. RF01)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_company.Phone" Label="Telefono" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_company.Email" Label="Email" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_company.PecEmail" Label="PEC" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_company.Iban" Label="IBAN" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="6" sm="2">
+                    <MudTextField @bind-Value="_company.PaymentMethodCode" Label="Cod. Pag. (MP05)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="6" sm="2">
+                    <MudTextField @bind-Value="_company.PaymentMethodDescription" Label="Desc. Pagamento" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+
+                <MudItem xs="12"><MudDivider Class="my-2" /></MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudSelect T="string" @bind-Value="_company.DefaultCurrencyCode" Label="Valuta Predefinita" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        @foreach (var c in _currencies)
+                        {
+                            <MudSelectItem Value="@c.Code">@c.Code (@c.Symbol)</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="6" sm="4">
+                    <MudNumericField @bind-Value="_company.DefaultVatRate" Label="IVA Predefinita (%)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="6" sm="4">
+                    <MudNumericField @bind-Value="_company.DefaultDiscountPercent" Label="Sconto Predefinito (%)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+
+                <MudItem xs="12" Class="d-flex align-center gap-4 flex-wrap">
+                    @if (!string.IsNullOrWhiteSpace(_company.LogoPath))
+                    {
+                        <img src="/api/files/company-logo?v=@_company.UpdatedAtUtc.Ticks" alt="Logo Aziendale" style="max-height: 64px; max-width: 180px; object-fit: contain; background: #FFFFFF; border: 1px solid var(--mud-palette-lines-default); border-radius: 8px; padding: 4px;" />
+                    }
+                    <MudFileUpload T="IBrowserFile" FilesChanged="UploadLogoAsync" Accept=".png,.jpg,.jpeg,.webp">
+                        <CustomContent>
+                            <MudButton Variant="Variant.Outlined" Color="Color.Secondary" StartIcon="@Icons.Material.Outlined.UploadFile" OnClick="@context.OpenFilePickerAsync">
+                                Carica Logo Fattura PDF
+                            </MudButton>
+                        </CustomContent>
+                    </MudFileUpload>
+                </MudItem>
+
+                <MudItem xs="12" Class="d-flex gap-2 flex-wrap mt-2">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_saving">
+                        @(_saving ? "Salvataggio..." : Loc["Common.Save"])
+                    </MudButton>
+                    <MudButton Variant="Variant.Outlined" OnClick="SwitchToViewModeAsync" Disabled="_saving">
+                        @Loc["Common.Cancel"]
+                    </MudButton>
+                </MudItem>
+            </MudGrid>
+        </MudPaper>
+    </AuthorizeView>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private bool _loading = true;
+    private bool _saving;
+    private bool _isEditMode;
+    private CompanyProfile _company = new();
+    private List<Currency> _currencies = [];
+
+    private async Task<bool> CanEditAsync()
+    {
+        if (AuthStateTask is null) return false;
+        var auth = await AuthStateTask;
+        return auth.User.IsInRole("Admin") || auth.User.IsInRole("Editor");
+    }
+
+    private RenderFragment RenderInfoRow(string label, string? value) => __builder =>
+    {
+        <div class="d-flex justify-space-between align-baseline gap-3 py-1" style="border-bottom: 1px dashed var(--mud-palette-lines-default);">
+            <MudText Typo="Typo.body2" Color="Color.Secondary">@label</MudText>
+            <MudText Typo="Typo.body2" Style="font-weight: 500; text-align: right; word-break: break-word;">@DisplayValue(value)</MudText>
+        </div>
+    };
+
+    private static string DisplayValue(string? val) => string.IsNullOrWhiteSpace(val) ? "—" : val.Trim();
+
+    private string FormatAddress() =>
+        string.Join(", ", new[] { _company.AddressLine1, _company.AddressLine2 }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+    private string FormatProvinceCap() =>
+        string.Join(" · ", new[] { _company.Province, _company.PostalCode }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+    private string FormatPayment() =>
+        string.Join(" — ", new[] { _company.PaymentMethodCode, _company.PaymentMethodDescription }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        await LoadCompanyAsync();
+    }
+
+    private async Task LoadCompanyAsync()
+    {
+        _loading = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _currencies = await db.Currencies.AsNoTracking().Where(c => c.IsActive).ToListAsync();
+            _company = await db.CompanyProfiles.AsNoTracking().FirstOrDefaultAsync()
+                ?? new CompanyProfile { CompanyName = "Mia Azienda" };
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task SwitchToViewModeAsync()
+    {
+        _isEditMode = false;
+        await LoadCompanyAsync();
+    }
+
+    private async Task UploadLogoAsync(IBrowserFile? file)
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        if (file is null) return;
+        try
+        {
+            var storage = await SettingsService.GetStorageConfigAsync();
+            SettingsService.EnsureStorageDirectories(storage);
+            var ext = Path.GetExtension(file.Name);
+            if (string.IsNullOrWhiteSpace(ext)) ext = ".png";
+            var destPath = Path.Combine(storage.UploadsPath, $"company-logo{ext}");
+            await using var stream = file.OpenReadStream(5 * 1024 * 1024);
+            await using var fs = File.Create(destPath);
+            await stream.CopyToAsync(fs);
+            _company.LogoPath = destPath;
+            _company.UpdatedAtUtc = DateTime.UtcNow;
+            await SaveCompanyCoreAsync();
+            Snackbar.Add("Logo aggiornato con successo.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Errore upload logo: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        _saving = true;
+        try
+        {
+            await SaveCompanyCoreAsync();
+            Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+            _isEditMode = false;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task SaveCompanyCoreAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _company.UpdatedAtUtc = DateTime.UtcNow;
+        if (_company.Id == 0)
+            db.CompanyProfiles.Add(_company);
+        else
+            db.CompanyProfiles.Update(_company);
+
+        await db.SaveChangesAsync();
+    }
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Loc.OnLanguageChanged -= HandleLanguageChanged;
+}

@@ -1,0 +1,177 @@
+@page "/components"
+@attribute [Authorize]
+@implements IDisposable
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject LocalizationService Loc
+@inject ISnackbar Snackbar
+
+<PageTitle>NexVoce — @Loc["Nav.Components"]</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <MudText Typo="Typo.h5">@Loc["Nav.Components"]</MudText>
+    <AuthorizeView Roles="Admin,Editor">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="NewItem">
+            Nuovo Componente
+        </MudButton>
+    </AuthorizeView>
+</div>
+
+@if (_editing is not null)
+{
+    <MudPaper Class="nexvoce-card pa-6 mb-4">
+        <MudGrid>
+            <MudItem xs="12" sm="4">
+                <MudTextField @bind-Value="_editing.Name" Label="Nome *" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudSelect T="InvoiceComponentType" @bind-Value="_editing.Type" Label="Tipologia" Variant="Variant.Outlined" Margin="Margin.Dense">
+                    <MudSelectItem Value="InvoiceComponentType.VatRate">Aliquota IVA (%)</MudSelectItem>
+                    <MudSelectItem Value="InvoiceComponentType.DiscountPercent">Sconto (%)</MudSelectItem>
+                    <MudSelectItem Value="InvoiceComponentType.DiscountAmount">Sconto Fisso (€)</MudSelectItem>
+                    <MudSelectItem Value="InvoiceComponentType.Rounding">Arrotondamento (€)</MudSelectItem>
+                    <MudSelectItem Value="InvoiceComponentType.SurchargeValue">Maggiorazione Fissa (€)</MudSelectItem>
+                    <MudSelectItem Value="InvoiceComponentType.SurchargePercent">Maggiorazione (%)</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="6" sm="2">
+                <MudNumericField @bind-Value="_editing.Value" Label="Valore" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="6" sm="3">
+                <MudTextField @bind-Value="_editing.VatNature" Label="Natura IVA (es. N3.1)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="8">
+                <MudTextField @bind-Value="_editing.Description" Label="Descrizione" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="4" Class="d-flex align-center">
+                <MudSwitch T="bool" @bind-Value="_editing.IsDefault" Color="Color.Primary" Label="Predefinito" />
+            </MudItem>
+            <MudItem xs="12" Class="d-flex gap-2">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync">@Loc["Common.Save"]</MudButton>
+                <MudButton Variant="Variant.Outlined" OnClick="@(() => _editing = null)">@Loc["Common.Cancel"]</MudButton>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+}
+
+@if (_loading)
+{
+    <MudPaper Class="nexvoce-card pa-6">
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" Class="mb-3" />
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" Class="mb-3" />
+    </MudPaper>
+}
+else
+{
+    <MudPaper Class="nexvoce-card pa-4">
+        <MudTable Items="_items" Hover="true" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm" HorizontalScrollbar="true">
+            <HeaderContent>
+                <MudTh>Nome</MudTh>
+                <MudTh>Tipologia</MudTh>
+                <MudTh>Valore</MudTh>
+                <MudTh>Natura IVA</MudTh>
+                <MudTh>Default</MudTh>
+                <MudTh>@Loc["Common.Actions"]</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Nome"><b>@context.Name</b></MudTd>
+                <MudTd DataLabel="Tipologia">@context.Type</MudTd>
+                <MudTd DataLabel="Valore">@context.Value.ToString("0.##")</MudTd>
+                <MudTd DataLabel="Natura IVA">@context.VatNature</MudTd>
+                <MudTd DataLabel="Default">@(context.IsDefault ? "✓" : "")</MudTd>
+                <MudTd DataLabel="@Loc["Common.Actions"]">
+                    <AuthorizeView Roles="Admin,Editor" Context="auth">
+                        <div class="nexvoce-table-actions">
+                            <MudTooltip Text="@Loc["Common.Edit"]">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" OnClick="@(() => EditItem(context))" />
+                            </MudTooltip>
+                            <MudTooltip Text="@Loc["Common.Delete"]">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => DeleteAsync(context))" />
+                            </MudTooltip>
+                        </div>
+                    </AuthorizeView>
+                </MudTd>
+            </RowTemplate>
+        </MudTable>
+    </MudPaper>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private bool _loading = true;
+    private List<InvoiceComponent> _items = [];
+    private InvoiceComponent? _editing;
+
+    private async Task<bool> CanEditAsync()
+    {
+        if (AuthStateTask is null) return false;
+        var auth = await AuthStateTask;
+        return auth.User.IsInRole("Admin") || auth.User.IsInRole("Editor");
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _items = await db.InvoiceComponents.AsNoTracking().OrderBy(x => x.Type).ThenBy(x => x.Name).ToListAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void NewItem() => _editing = new InvoiceComponent { Type = InvoiceComponentType.VatRate, IsActive = true };
+
+    private void EditItem(InvoiceComponent x) => _editing = new InvoiceComponent
+    {
+        Id = x.Id, Name = x.Name, Type = x.Type, Value = x.Value,
+        VatNature = x.VatNature, Description = x.Description, IsDefault = x.IsDefault, IsActive = x.IsActive
+    };
+
+    private async Task SaveAsync()
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        if (_editing is null || string.IsNullOrWhiteSpace(_editing.Name)) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (_editing.Id == 0) db.InvoiceComponents.Add(_editing);
+        else db.InvoiceComponents.Update(_editing);
+        await db.SaveChangesAsync();
+        _editing = null;
+        Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(InvoiceComponent x)
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var entity = await db.InvoiceComponents.FirstOrDefaultAsync(e => e.Id == x.Id);
+        if (entity is null) return;
+        db.InvoiceComponents.Remove(entity);
+        await db.SaveChangesAsync();
+        Snackbar.Add(Loc["Common.DeletedSuccess"], Severity.Success);
+        await LoadAsync();
+    }
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Loc.OnLanguageChanged -= HandleLanguageChanged;
+}

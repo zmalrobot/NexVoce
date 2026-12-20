@@ -1,0 +1,254 @@
+@page "/clients"
+@attribute [Authorize]
+@implements IDisposable
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject LocalizationService Loc
+@inject ISnackbar Snackbar
+
+<PageTitle>NexVoce — @Loc["Nav.Clients"]</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <MudText Typo="Typo.h5">@Loc["Nav.Clients"]</MudText>
+    <AuthorizeView Roles="Admin,Editor">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="NewClient">
+            Nuovo Cliente
+        </MudButton>
+    </AuthorizeView>
+</div>
+
+@if (_editing is not null)
+{
+    <MudPaper Class="nexvoce-card pa-6 mb-4">
+        <MudText Typo="Typo.h6" Class="mb-4">@(_editing.Id == 0 ? "Nuovo Cliente" : $"Modifica: {_editing.Name}")</MudText>
+        <MudGrid>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_editing.Name" Label="Ragione Sociale *" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_editing.VatNumber" Label="Partita IVA" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_editing.TaxCode" Label="Codice Fiscale" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_editing.SdiCode" Label="Codice SDI (7 car.)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_editing.Email" Label="Email" Placeholder="fatture@cliente.it" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_editing.PecEmail" Label="PEC" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudSelect T="string" @bind-Value="_editing.TimeZoneId" Label="Fuso Orario (Timezone)" Variant="Variant.Outlined" Margin="Margin.Dense">
+                    @foreach (var tz in _commonTimeZones)
+                    {
+                        <MudSelectItem Value="@tz">@tz</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_editing.AddressLine1" Label="Indirizzo" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="4" md="3">
+                <MudTextField @bind-Value="_editing.City" Label="Città" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="6" sm="4" md="1">
+                <MudTextField @bind-Value="_editing.Province" Label="Prov." Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="6" sm="4" md="2">
+                <MudTextField @bind-Value="_editing.PostalCode" Label="CAP" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_editing.Country" Label="Nazione (IT)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField @bind-Value="_editing.DefaultOrderNumber" Label="N. Ordine Predefinito" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="6" sm="3">
+                <MudNumericField @bind-Value="_editing.DefaultDiscountPercent" Label="Sconto Predef. (%)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="6" sm="3">
+                <MudTextField @bind-Value="_editing.DefaultCurrencyCode" Label="Valuta (EUR)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+
+            <MudItem xs="12" Class="d-flex gap-2">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync">@Loc["Common.Save"]</MudButton>
+                <MudButton Variant="Variant.Outlined" OnClick="@(() => _editing = null)">@Loc["Common.Cancel"]</MudButton>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+}
+
+@if (_loading)
+{
+    <MudPaper Class="nexvoce-card pa-6">
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" Class="mb-3" />
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" Class="mb-3" />
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" />
+    </MudPaper>
+}
+else
+{
+    <MudPaper Class="nexvoce-card pa-4">
+        <MudTable Items="_clients" Hover="true" Dense="true" Elevation="0" Filter="FilterFunc" Breakpoint="Breakpoint.Sm" HorizontalScrollbar="true">
+            <ToolBarContent>
+                <MudTextField @bind-Value="_search" Placeholder="Filtra clienti..." Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined" Margin="Margin.Dense" Style="width: 100%; max-width: 300px;" />
+            </ToolBarContent>
+            <HeaderContent>
+                <MudTh>Ragione Sociale</MudTh>
+                <MudTh>P. IVA</MudTh>
+                <MudTh>Email</MudTh>
+                <MudTh>SDI / PEC</MudTh>
+                <MudTh>Città</MudTh>
+                <MudTh>Timezone</MudTh>
+                <MudTh>@Loc["Common.Actions"]</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Ragione Sociale"><b>@context.Name</b></MudTd>
+                <MudTd DataLabel="P. IVA">@context.VatNumber</MudTd>
+                <MudTd DataLabel="Email">@(string.IsNullOrWhiteSpace(context.Email) ? "—" : context.Email)</MudTd>
+                <MudTd DataLabel="SDI / PEC">@context.SdiCode @(!string.IsNullOrWhiteSpace(context.PecEmail) ? $" / {context.PecEmail}" : "")</MudTd>
+                <MudTd DataLabel="Città">@context.City @context.Province</MudTd>
+                <MudTd DataLabel="Timezone"><MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@context.TimeZoneId</MudChip></MudTd>
+                <MudTd DataLabel="@Loc["Common.Actions"]">
+                    <AuthorizeView Roles="Admin,Editor" Context="auth">
+                        <div class="nexvoce-table-actions">
+                            <MudTooltip Text="@Loc["Common.Edit"]">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" OnClick="@(() => EditClient(context))" />
+                            </MudTooltip>
+                            <MudTooltip Text="@Loc["Common.Delete"]">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error" OnClick="@(() => DeleteClientAsync(context))" />
+                            </MudTooltip>
+                        </div>
+                    </AuthorizeView>
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <MudText Class="pa-4" Color="Color.Secondary">@Loc["Common.NoData"]</MudText>
+            </NoRecordsContent>
+        </MudTable>
+    </MudPaper>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private static readonly string[] _commonTimeZones =
+    [
+        "Europe/Rome", "UTC", "Europe/London", "Europe/Paris", "Europe/Berlin",
+        "Europe/Zurich", "Europe/Madrid", "America/New_York", "America/Los_Angeles", "Asia/Tokyo"
+    ];
+
+    private bool _loading = true;
+    private string _search = string.Empty;
+    private List<Client> _clients = [];
+    private Client? _editing;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _clients = await db.Clients.AsNoTracking().OrderBy(c => c.Name).ToListAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private bool FilterFunc(Client c) =>
+        string.IsNullOrWhiteSpace(_search)
+        || c.Name.Contains(_search, StringComparison.OrdinalIgnoreCase)
+        || c.VatNumber.Contains(_search, StringComparison.OrdinalIgnoreCase)
+        || c.City.Contains(_search, StringComparison.OrdinalIgnoreCase);
+
+    private void NewClient() => _editing = new Client { Country = "IT", TimeZoneId = "Europe/Rome", DefaultCurrencyCode = "EUR", SdiCode = "0000000" };
+
+    private void EditClient(Client c) => _editing = new Client
+    {
+        Id = c.Id, Name = c.Name, VatNumber = c.VatNumber, TaxCode = c.TaxCode,
+        SdiCode = c.SdiCode, PecEmail = c.PecEmail, AddressLine1 = c.AddressLine1, AddressLine2 = c.AddressLine2,
+        City = c.City, Province = c.Province, PostalCode = c.PostalCode, Country = c.Country,
+        Phone = c.Phone, Email = c.Email, TimeZoneId = c.TimeZoneId, DefaultCurrencyCode = c.DefaultCurrencyCode,
+        DefaultDiscountPercent = c.DefaultDiscountPercent, DefaultOrderNumber = c.DefaultOrderNumber,
+        Notes = c.Notes, IsActive = c.IsActive, CreatedAtUtc = c.CreatedAtUtc
+    };
+
+    private async Task<bool> CanEditAsync()
+    {
+        if (AuthStateTask is null) return false;
+        var auth = await AuthStateTask;
+        return auth.User.IsInRole("Admin") || auth.User.IsInRole("Editor");
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        if (_editing is null || string.IsNullOrWhiteSpace(_editing.Name))
+        {
+            Snackbar.Add("La Ragione Sociale è obbligatoria.", Severity.Warning);
+            return;
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _editing.UpdatedAtUtc = DateTime.UtcNow;
+        if (_editing.Id == 0)
+        {
+            _editing.CreatedAtUtc = DateTime.UtcNow;
+            db.Clients.Add(_editing);
+        }
+        else
+        {
+            db.Clients.Update(_editing);
+        }
+
+        await db.SaveChangesAsync();
+        _editing = null;
+        Snackbar.Add(Loc["Common.SavedSuccess"], Severity.Success);
+        await LoadAsync();
+    }
+
+    private async Task DeleteClientAsync(Client c)
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var entity = await db.Clients.FirstOrDefaultAsync(x => x.Id == c.Id);
+            if (entity is null) return;
+            db.Clients.Remove(entity);
+            await db.SaveChangesAsync();
+            Snackbar.Add(Loc["Common.DeletedSuccess"], Severity.Success);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Impossibile eliminare (cliente usato in fatture?): {ex.Message}", Severity.Error);
+        }
+    }
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Loc.OnLanguageChanged -= HandleLanguageChanged;
+}

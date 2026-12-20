@@ -1,0 +1,19 @@
+﻿@page "/not-found"
+@layout MainLayout
+@implements IDisposable
+@inject LocalizationService Loc
+
+<PageTitle>NexVoce — @Loc["NotFound.Title"]</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Small" Class="mt-12 text-center">
+    <MudIcon Icon="@Icons.Material.Outlined.SearchOff" Size="Size.Large" Color="Color.Secondary" />
+    <MudText Typo="Typo.h5" Class="mt-4">404 - @Loc["NotFound.Title"]</MudText>
+    <MudText Typo="Typo.body1" Color="Color.Secondary" Class="mt-2">@Loc["NotFound.Desc"]</MudText>
+    <MudButton Href="/" Variant="Variant.Filled" Color="Color.Primary" Class="mt-6">@Loc["Nav.Dashboard"]</MudButton>
+</MudContainer>
+
+@code {
+    protected override void OnInitialized() => Loc.OnLanguageChanged += HandleLanguageChanged;
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Loc.OnLanguageChanged -= HandleLanguageChanged;
+}

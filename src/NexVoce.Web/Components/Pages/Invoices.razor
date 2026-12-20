@@ -1,0 +1,221 @@
+@page "/invoices"
+@attribute [Authorize]
+@implements IDisposable
+@using Microsoft.EntityFrameworkCore
+@using NexVoce.Infrastructure.Ai
+@inject IDbContextFactory<NexVoceDbContext> DbFactory
+@inject AiJobNotifier JobNotifier
+@inject LocalizationService Loc
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>NexVoce — @Loc["Nav.Invoices"]</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <MudText Typo="Typo.h5">@Loc["Nav.Invoices"]</MudText>
+    <AuthorizeView Roles="Admin,Editor">
+        <div class="d-flex gap-2 flex-wrap">
+            <MudButton Variant="Variant.Outlined" Color="Color.Secondary" StartIcon="@Icons.Material.Outlined.AutoAwesome" Href="/ai-processing">
+                @Loc["Ai.StartProcessing"]
+            </MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" Href="/invoices/new">
+                @Loc["Invoice.New"]
+            </MudButton>
+        </div>
+    </AuthorizeView>
+</div>
+
+<MudPaper Class="nexvoce-card pa-4 mb-4">
+    <MudGrid>
+        <MudItem xs="12" sm="6">
+            <MudTextField @bind-Value="_search" Placeholder="Cerca per numero, cliente o ordine..." Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined" Margin="Margin.Dense" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudSelect T="string" @bind-Value="_statusFilter" Label="@Loc["Common.Status"]" Variant="Variant.Outlined" Margin="Margin.Dense">
+                <MudSelectItem Value="@("all")">Tutti gli stati</MudSelectItem>
+                <MudSelectItem Value="@("Draft")">@Loc["Status.Draft"]</MudSelectItem>
+                <MudSelectItem Value="@("Processing")">@Loc["Status.Processing"]</MudSelectItem>
+                <MudSelectItem Value="@("Completed")">@Loc["Status.Completed"]</MudSelectItem>
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="12" sm="2" Class="d-flex align-center">
+            <MudButton Variant="Variant.Outlined" FullWidth="true" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="LoadAsync">@Loc["Common.Refresh"]</MudButton>
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
+@if (_loading)
+{
+    <MudPaper Class="nexvoce-card pa-6">
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" Class="mb-3" />
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" Class="mb-3" />
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="42px" />
+    </MudPaper>
+}
+else
+{
+    <MudPaper Class="nexvoce-card pa-4">
+        <MudTable Items="FilteredInvoices" Hover="true" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm" HorizontalScrollbar="true">
+            <HeaderContent>
+                <MudTh>@Loc["Invoice.Number"]</MudTh>
+                <MudTh>@Loc["Invoice.Client"]</MudTh>
+                <MudTh>@Loc["Invoice.Date"]</MudTh>
+                <MudTh>@Loc["Invoice.Amount"]</MudTh>
+                <MudTh>@Loc["Common.Status"]</MudTh>
+                <MudTh>@Loc["Common.Actions"]</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                @{ var isProcessing = context.Status == InvoiceStatus.Processing; }
+                <MudTd DataLabel="@Loc["Invoice.Number"]">
+                    @if (isProcessing)
+                    {
+                        <MudTooltip Text="Elaborazione AI in corso: dettaglio temporaneamente bloccato">
+                            <MudText Typo="Typo.body2" Color="Color.Secondary" Style="font-weight: 600;">
+                                @context.InvoiceNumber
+                            </MudText>
+                        </MudTooltip>
+                    }
+                    else
+                    {
+                        <MudLink Href="@($"/invoices/{context.Id}")" Typo="Typo.body2" Style="font-weight: 600;">
+                            @context.InvoiceNumber
+                        </MudLink>
+                    }
+                </MudTd>
+                <MudTd DataLabel="@Loc["Invoice.Client"]">@(context.Client?.Name ?? "-")</MudTd>
+                <MudTd DataLabel="@Loc["Invoice.Date"]">@DateTimeDisplayHelper.FormatClientDate(context.IssueDateUtc, context.Client?.TimeZoneId)</MudTd>
+                <MudTd DataLabel="@Loc["Invoice.Amount"]"><b>@DateTimeDisplayHelper.FormatCurrency(context.TotalAmount, context.CurrencyCode)</b></MudTd>
+                <MudTd DataLabel="@Loc["Common.Status"]">
+                    @RenderStatusBadge(context)
+                </MudTd>
+                <MudTd DataLabel="@Loc["Common.Actions"]">
+                    <div class="nexvoce-table-actions">
+                        <MudTooltip Text="Scarica PDF">
+                            <MudIconButton Icon="@Icons.Material.Outlined.PictureAsPdf" Color="Color.Primary" Size="Size.Small" Disabled="isProcessing" Href="@(isProcessing ? null : $"/api/invoices/{context.Id}/pdf")" Target="_blank" />
+                        </MudTooltip>
+                        <MudTooltip Text="Scarica XML FatturaPA">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Code" Color="Color.Secondary" Size="Size.Small" Disabled="isProcessing" Href="@(isProcessing ? null : $"/api/invoices/{context.Id}/xml")" Target="_blank" />
+                        </MudTooltip>
+                        <MudTooltip Text="@Loc["Common.Edit"]">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" Disabled="isProcessing" Href="@(isProcessing ? null : $"/invoices/{context.Id}")" />
+                        </MudTooltip>
+                        <AuthorizeView Roles="Admin,Editor" Context="auth">
+                            <MudTooltip Text="@Loc["Common.Delete"]">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error" Disabled="isProcessing" OnClick="@(() => DeleteAsync(context))" />
+                            </MudTooltip>
+                        </AuthorizeView>
+                    </div>
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <MudText Class="pa-4" Color="Color.Secondary">@Loc["Common.NoData"]</MudText>
+            </NoRecordsContent>
+        </MudTable>
+    </MudPaper>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private bool _loading = true;
+    private string _search = string.Empty;
+    private string _statusFilter = "all";
+    private List<Invoice> _invoices = [];
+
+    private IEnumerable<Invoice> FilteredInvoices => _invoices.Where(i =>
+    {
+        if (_statusFilter != "all" && i.Status.ToString() != _statusFilter)
+            return false;
+        if (!string.IsNullOrWhiteSpace(_search))
+        {
+            return i.InvoiceNumber.Contains(_search, StringComparison.OrdinalIgnoreCase)
+                || (i.Client?.Name.Contains(_search, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (i.OrderNumber?.Contains(_search, StringComparison.OrdinalIgnoreCase) ?? false);
+        }
+        return true;
+    });
+
+    protected override async Task OnInitializedAsync()
+    {
+        Loc.OnLanguageChanged += HandleLanguageChanged;
+        JobNotifier.OnJobUpdated += HandleJobUpdated;
+
+        var uri = Navigation.ToAbsoluteUri(Navigation.Uri);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+        if (query.TryGetValue("q", out var q))
+            _search = q.ToString();
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _invoices = await db.Invoices.AsNoTracking()
+                .Include(i => i.Client)
+                .OrderByDescending(i => i.IssueDateUtc)
+                .ThenByDescending(i => i.Id)
+                .ToListAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private RenderFragment RenderStatusBadge(Invoice inv) => __builder =>
+    {
+        var (css, label) = inv.Status switch
+        {
+            InvoiceStatus.Draft when inv.IsAiProcessed => ("nexvoce-pill-draft-ai", Loc["Status.DraftAi"]),
+            InvoiceStatus.Draft => ("nexvoce-pill-draft", Loc["Status.Draft"]),
+            InvoiceStatus.Processing => ("nexvoce-pill-processing", Loc["Status.Processing"]),
+            InvoiceStatus.Completed => ("nexvoce-pill-completed", Loc["Status.Completed"]),
+            _ => ("nexvoce-pill-draft", inv.Status.ToString())
+        };
+        <span class="nexvoce-status-pill @css">@label</span>
+    };
+
+    private async Task<bool> CanEditAsync()
+    {
+        if (AuthStateTask is null) return false;
+        var auth = await AuthStateTask;
+        return auth.User.IsInRole("Admin") || auth.User.IsInRole("Editor");
+    }
+
+    private async Task DeleteAsync(Invoice inv)
+    {
+        if (!await CanEditAsync())
+        {
+            Snackbar.Add(Loc["Auth.AccessDeniedDesc"], Severity.Error);
+            return;
+        }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var entity = await db.Invoices.FirstOrDefaultAsync(x => x.Id == inv.Id);
+        if (entity is null) return;
+        db.Invoices.Remove(entity);
+        await db.SaveChangesAsync();
+        Snackbar.Add(Loc["Common.DeletedSuccess"], Severity.Success);
+        await LoadAsync();
+    }
+
+    private void HandleJobUpdated(int jobId)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    private void HandleLanguageChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Loc.OnLanguageChanged -= HandleLanguageChanged;
+        JobNotifier.OnJobUpdated -= HandleJobUpdated;
+    }
+}

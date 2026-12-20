@@ -1,0 +1,193 @@
+﻿@inherits LayoutComponentBase
+@implements IDisposable
+@using NexVoce.Infrastructure.Ai
+@inject ThemeStateService ThemeState
+@inject LocalizationService Loc
+@inject NavigationManager Navigation
+@inject ISystemSettingsService SettingsService
+@inject AiJobNotifier JobNotifier
+@inject ISnackbar Snackbar
+
+<MudThemeProvider Theme="_theme" IsDarkMode="ThemeState.IsDarkMode" />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<MudLayout>
+    <MudAppBar Elevation="0" Class="nexvoce-appbar">
+        <MudIconButton Icon="@Icons.Material.Outlined.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="ToggleDrawer" />
+
+        <div class="nexvoce-search-box ml-2 d-none d-sm-block">
+            <MudTextField @bind-Value="_globalSearch"
+                          Placeholder="@Loc["Common.Search"]"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Outlined.Search"
+                          Immediate="false"
+                          OnKeyDown="OnSearchKeyDown" />
+        </div>
+
+        <MudSpacer />
+
+        <AuthorizeView>
+            <Authorized>
+                <div class="nexvoce-user-pill mr-3 d-none d-md-inline-flex">
+                    <MudAvatar Size="Size.Small" Color="Color.Primary">
+                        @GetInitials(context.User.FindFirst("FullName")?.Value ?? context.User.Identity?.Name ?? "U")
+                    </MudAvatar>
+                    <span>@context.User.FindFirst(ClaimTypes.Role)?.Value: @(context.User.FindFirst("FullName")?.Value ?? context.User.Identity?.Name)</span>
+                </div>
+            </Authorized>
+        </AuthorizeView>
+
+        <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="ToggleLanguage" Class="mr-1" Style="min-width: 64px; font-weight: 600;">
+            <span style="@(Loc.CurrentLanguage == "it" ? "color: var(--mud-palette-primary);" : "opacity: 0.55;")">IT</span>
+            <span class="mx-1" style="opacity: 0.4;">/</span>
+            <span style="@(Loc.CurrentLanguage == "en" ? "color: var(--mud-palette-primary);" : "opacity: 0.55;")">EN</span>
+        </MudButton>
+
+        <MudTooltip Text="@Loc["Nav.AiProcessing"]">
+            <MudIconButton Icon="@Icons.Material.Outlined.Notifications" Color="Color.Inherit" Href="/ai-processing" />
+        </MudTooltip>
+
+        <MudTooltip Text="@(ThemeState.IsDarkMode ? "Light Mode" : "Dark Mode")">
+            <MudIconButton Icon="@(ThemeState.IsDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)"
+                           Color="Color.Inherit"
+                           OnClick="ToggleTheme" />
+        </MudTooltip>
+
+        <AuthorizeView>
+            <Authorized>
+                <form method="post" action="/auth/logout" class="d-inline">
+                    <MudTooltip Text="@Loc["Nav.Logout"]">
+                        <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Color="Color.Inherit" />
+                    </MudTooltip>
+                </form>
+            </Authorized>
+        </AuthorizeView>
+    </MudAppBar>
+
+    <MudDrawer @bind-Open="_drawerOpen" Elevation="0" Class="nexvoce-drawer" Variant="DrawerVariant.Responsive" ClipMode="DrawerClipMode.Never">
+        <div class="nexvoce-sidebar-logo">
+            <img src="images/nexvoce-logo.png" alt="NexVoce Logo" />
+            <span class="nexvoce-brand-title">NexVoce</span>
+        </div>
+        <NavMenu />
+    </MudDrawer>
+
+    <MudMainContent>
+        <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-6 px-4 px-sm-6">
+            @Body
+        </MudContainer>
+    </MudMainContent>
+</MudLayout>
+
+@code {
+    private readonly MudTheme _theme = ThemeStateService.CreateNexVoceTheme();
+    private bool _drawerOpen = true;
+    private string _globalSearch = string.Empty;
+    private bool _prefsLoaded;
+
+    protected override void OnInitialized()
+    {
+        ThemeState.OnThemeChanged += HandleStateChanged;
+        Loc.OnLanguageChanged += HandleStateChanged;
+        JobNotifier.OnJobCompleted += HandleAiJobCompleted;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_prefsLoaded)
+        {
+            _prefsLoaded = true;
+            try
+            {
+                var prefs = await SettingsService.GetAppPreferencesAsync();
+                ThemeState.SetDarkMode(prefs.DefaultDarkMode);
+                Loc.SetLanguage(prefs.DefaultLanguage);
+            }
+            catch
+            {
+                // Ignore if DB not initialized yet
+            }
+        }
+    }
+
+    private void ToggleDrawer() => _drawerOpen = !_drawerOpen;
+    private void ToggleTheme() => ThemeState.ToggleDarkMode();
+    private void ToggleLanguage() => Loc.ToggleLanguage();
+
+    private void OnSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !string.IsNullOrWhiteSpace(_globalSearch))
+        {
+            Navigation.NavigateTo($"/invoices?q={Uri.EscapeDataString(_globalSearch.Trim())}");
+        }
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    private void HandleAiJobCompleted(AiJobCompletedEvent evt)
+    {
+        _ = InvokeAsync(() =>
+        {
+            var isEn = Loc.CurrentLanguage == "en";
+            var severity = evt.Status switch
+            {
+                AiJobStatus.Completed => Severity.Success,
+                AiJobStatus.CompletedWithErrors or AiJobStatus.Cancelled => Severity.Warning,
+                _ => Severity.Error
+            };
+
+            var message = evt.Status switch
+            {
+                AiJobStatus.Completed => isEn
+                    ? $"AI processing completed for invoice {evt.InvoiceNumber}."
+                    : $"Elaborazione AI completata per la fattura {evt.InvoiceNumber}.",
+                AiJobStatus.CompletedWithErrors => isEn
+                    ? $"AI processing finished with {evt.FailedItems} error(s) for invoice {evt.InvoiceNumber}."
+                    : $"Elaborazione AI terminata con {evt.FailedItems} errore/i per la fattura {evt.InvoiceNumber}.",
+                AiJobStatus.Cancelled => isEn
+                    ? $"AI processing stopped for invoice {evt.InvoiceNumber}."
+                    : $"Elaborazione AI interrotta per la fattura {evt.InvoiceNumber}.",
+                _ => isEn
+                    ? $"AI processing failed for invoice {evt.InvoiceNumber}."
+                    : $"Elaborazione AI fallita per la fattura {evt.InvoiceNumber}."
+            };
+
+            Snackbar.Add(message, severity, config =>
+            {
+                config.VisibleStateDuration = 12000;
+                config.ShowCloseIcon = true;
+                config.SnackbarVariant = Variant.Filled;
+                if (evt.InvoiceId.HasValue && evt.Status != AiJobStatus.Failed)
+                {
+                    config.Action = isEn ? "Open Invoice" : "Apri Fattura";
+                    config.ActionColor = Color.Inherit;
+                    config.ActionVariant = Variant.Outlined;
+                    config.OnClick = _ =>
+                    {
+                        Navigation.NavigateTo($"/invoices/{evt.InvoiceId.Value}");
+                        return Task.CompletedTask;
+                    };
+                }
+            });
+        });
+    }
+
+    private static string GetInitials(string name)
+    {
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return "U";
+        if (parts.Length == 1) return parts[0][..1].ToUpperInvariant();
+        return (parts[0][..1] + parts[^1][..1]).ToUpperInvariant();
+    }
+
+    public void Dispose()
+    {
+        ThemeState.OnThemeChanged -= HandleStateChanged;
+        Loc.OnLanguageChanged -= HandleStateChanged;
+        JobNotifier.OnJobCompleted -= HandleAiJobCompleted;
+    }
+}

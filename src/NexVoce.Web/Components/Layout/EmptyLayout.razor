@@ -1,0 +1,43 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject ThemeStateService ThemeState
+@inject LocalizationService Loc
+@inject ISystemSettingsService SettingsService
+
+<MudThemeProvider Theme="_theme" IsDarkMode="ThemeState.IsDarkMode" />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<div class="nexvoce-auth-shell">
+    @Body
+</div>
+
+@code {
+    private readonly MudTheme _theme = ThemeStateService.CreateNexVoceTheme();
+
+    protected override async Task OnInitializedAsync()
+    {
+        ThemeState.OnThemeChanged += HandleStateChanged;
+        Loc.OnLanguageChanged += HandleStateChanged;
+
+        try
+        {
+            var prefs = await SettingsService.GetAppPreferencesAsync();
+            ThemeState.SetDarkMode(prefs.DefaultDarkMode);
+            Loc.SetLanguage(prefs.DefaultLanguage);
+        }
+        catch
+        {
+            // DB may not be initialized yet during first-run onboarding
+        }
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        ThemeState.OnThemeChanged -= HandleStateChanged;
+        Loc.OnLanguageChanged -= HandleStateChanged;
+    }
+}
