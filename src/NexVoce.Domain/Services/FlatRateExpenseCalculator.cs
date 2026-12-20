@@ -21,6 +21,51 @@ public static partial class FlatRateExpenseCalculator
         "BO", "FC", "FE", "MO", "PC", "PR", "RA", "RE", "RN"
     };
 
+    private static readonly Dictionary<string, string> KnownDestinationProvinces = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Abruzzo & Molise
+        ["L'Aquila"] = "AQ", ["Aquila"] = "AQ", ["Sulmona"] = "AQ", ["Avezzano"] = "AQ", ["Castel di Sangro"] = "AQ", ["Bazzano"] = "AQ",
+        ["Pescara"] = "PE", ["Montesilvano"] = "PE", ["Spoltore"] = "PE", ["Città Sant'Angelo"] = "PE",
+        ["Teramo"] = "TE", ["Giulianova"] = "TE", ["Roseto"] = "TE", ["Roseto degli Abruzzi"] = "TE", ["Martinsicuro"] = "TE", ["Ancarano"] = "TE",
+        ["Chieti"] = "CH", ["Chieti Scalo"] = "CH", ["Lanciano"] = "CH", ["Vasto"] = "CH", ["Ortona"] = "CH",
+        ["Campobasso"] = "CB", ["Termoli"] = "CB", ["Santa Croce di Magliano"] = "CB",
+        ["Isernia"] = "IS",
+        // Marche & Umbria & Lazio
+        ["Ancona"] = "AN", ["Jesi"] = "AN", ["Senigallia"] = "AN", ["Fabriano"] = "AN", ["Osimo"] = "AN",
+        ["Ascoli Piceno"] = "AP", ["San Benedetto del Tronto"] = "AP", ["Grottammare"] = "AP", ["Monteprandone"] = "AP",
+        ["Macerata"] = "MC", ["Civitanova Marche"] = "MC", ["Civitanova"] = "MC", ["Tolentino"] = "MC", ["Piediripa"] = "MC",
+        ["Fermo"] = "FM", ["Porto Sant'Elpidio"] = "FM",
+        ["Pesaro"] = "PU", ["Fano"] = "PU", ["Urbino"] = "PU",
+        ["Perugia"] = "PG", ["Gubbio"] = "PG", ["Foligno"] = "PG", ["Terni"] = "TR",
+        ["Roma"] = "RM", ["Frosinone"] = "FR", ["Latina"] = "LT", ["Rieti"] = "RI", ["Viterbo"] = "VT",
+        // Emilia-Romagna & Veneto & Nord
+        ["Bologna"] = "BO", ["Ferrara"] = "FE", ["Modena"] = "MO", ["Parma"] = "PR", ["Piacenza"] = "PC",
+        ["Ravenna"] = "RA", ["Reggio Emilia"] = "RE", ["Rimini"] = "RN", ["Forlì"] = "FC", ["Cesena"] = "FC",
+        ["Belluno"] = "BL", ["Padova"] = "PD", ["Rovigo"] = "RO", ["Treviso"] = "TV", ["Venezia"] = "VE", ["Verona"] = "VR", ["Vicenza"] = "VI",
+        ["Trento"] = "TN", ["Bolzano"] = "BZ", ["Udine"] = "UD", ["Trieste"] = "TS", ["Pordenone"] = "PN", ["Gorizia"] = "GO",
+        ["Milano"] = "MI", ["Brescia"] = "BS", ["Bergamo"] = "BG", ["Mantova"] = "MN", ["Cremona"] = "CR",
+        ["Torino"] = "TO", ["Genova"] = "GE", ["Firenze"] = "FI", ["Livorno"] = "LI", ["Pisa"] = "PI", ["Arezzo"] = "AR", ["Siena"] = "SI",
+        // Sud
+        ["Napoli"] = "NA", ["Salerno"] = "SA", ["Caserta"] = "CE", ["Benevento"] = "BN", ["Avellino"] = "AV",
+        ["Bari"] = "BA", ["Foggia"] = "FG", ["Lecce"] = "LE", ["Taranto"] = "TA", ["Brindisi"] = "BR",
+        ["Potenza"] = "PZ", ["Matera"] = "MT", ["Cosenza"] = "CS", ["Catanzaro"] = "CZ", ["Reggio Calabria"] = "RC"
+    };
+
+    public static string NormalizeProvinceForDestination(string? destination, string? aiProvince)
+    {
+        if (!string.IsNullOrWhiteSpace(destination) &&
+            KnownDestinationProvinces.TryGetValue(destination.Trim(), out var known))
+        {
+            return known;
+        }
+
+        if (string.IsNullOrWhiteSpace(aiProvince))
+            return string.Empty;
+
+        var p = aiProvince.Trim().ToUpperInvariant();
+        return p.Length > 2 ? p[..2] : p;
+    }
+
     public static FlatRateZoneTier InferZoneTierFromProvince(string? province)
     {
         if (string.IsNullOrWhiteSpace(province))

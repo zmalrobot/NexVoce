@@ -189,7 +189,7 @@ public class FlatRateExpenseService(
                     Month = localDt.Month,
                     DeliveryNoteNumber = ddt,
                     RawRoute = rawRoute,
-                    FallbackDestination = string.IsNullOrWhiteSpace(fallbackDest) ? line.ItemName : fallbackDest
+                    FallbackDestination = fallbackDest
                 });
             }
         }
@@ -321,14 +321,19 @@ public class FlatRateExpenseService(
                         continue;
                     }
 
-                    var dest = !string.IsNullOrWhiteSpace(aiItem?.Destination)
-                        ? aiItem.Destination.Trim()
+                    var aiDest = aiItem?.Destination?.Trim();
+                    if (string.Equals(aiDest, "km", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(aiDest, "forfait", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(aiDest, "consegna", StringComparison.OrdinalIgnoreCase))
+                    {
+                        aiDest = null;
+                    }
+
+                    var dest = !string.IsNullOrWhiteSpace(aiDest)
+                        ? aiDest
                         : c.FallbackDestination;
 
-                    var prov = !string.IsNullOrWhiteSpace(aiItem?.Province)
-                        ? aiItem.Province.Trim().ToUpperInvariant()
-                        : string.Empty;
-                    if (prov.Length > 2) prov = prov[..2];
+                    var prov = FlatRateExpenseCalculator.NormalizeProvinceForDestination(dest, aiItem?.Province);
 
                     var days = aiItem?.Days is >= 1 and <= 5 ? aiItem.Days.Value : 1;
                     // Guard: never exceed calendar gap to next trip when gap >= 1

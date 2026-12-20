@@ -76,6 +76,11 @@ public class FlatRateExpenseTests
         summary.DailyRate = 48m;
         FlatRateExpenseCalculator.Recalculate(summary, inferTierFromProvince: false);
         Assert.Equal(144m, summary.TotalDeduction);
+
+        // Verify empty route fallback never returns item name and known city provinces normalize accurately
+        Assert.Equal(string.Empty, FlatRateExpenseCalculator.ExtractFallbackDestination("Partenza - "));
+        Assert.Equal("CB", FlatRateExpenseCalculator.NormalizeProvinceForDestination("Campobasso", "MC"));
+        Assert.Equal("AQ", FlatRateExpenseCalculator.NormalizeProvinceForDestination("Sulmona", "PE"));
     }
 
     [Fact]
